@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from . import catalog, config, db
+from . import catalog, config, db, faits_kpi
 from .llm import BaseLLM, extract_json
 
 SYSTEM_KPI = """TACHE: COPILOTE_KPI
@@ -35,8 +35,12 @@ RÈGLES :
 - Utilise les définitions de KPI officielles et les règles métier ci-dessus.
 - Donne des alias clairs aux colonnes calculées (ca, marge, taux_marge...). Arrondis avec ROUND.
 - La dernière date disponible s'obtient avec MAX(date_vente) ; "ce mois-ci" = dernier mois disponible.
-- Dans "reponse", ne cite QUE des chiffres présents dans le résultat SQL. Si la question est ambiguë,
-  précise l'hypothèse retenue. Si la question n'est pas répondable avec la base, dis-le.
+- Dans "reponse", ne cite QUE des chiffres présents dans le résultat SQL ou dans FAITS_CALCULES,
+  recopiés tels qu'ils y sont écrits. Si la question est ambiguë, précise l'hypothèse retenue.
+  Si la question n'est pas répondable avec la base, dis-le.
+- CLASSEMENTS : n'établis JAMAIS un classement toi-même et ne fais aucun calcul (somme, écart, moyenne, part).
+  Pour dire qui est en tête, qui suit qui (« suivi de »), qui est 2e ou le plus bas, ou pour citer un total
+  ou un écart, utilise UNIQUEMENT le classement et les valeurs de FAITS_CALCULES.
 """
 
 SYSTEM_SELECTION = """TACHE: SELECTION_TABLES
@@ -56,6 +60,13 @@ class ReponseKPI:
     essais: int = 0
     erreur: str = ""
     trace: list[dict] = field(default_factory=list)
+    chiffres_non_verifies: list[str] = field(default_factory=list)
+    classements_incorrects: list[str] = field(default_factory=list)
+
+    @property
+    def verifiee(self) -> bool:
+        """Vrai si chaque chiffre et chaque classement cité a été retrouvé dans les données."""
+        return not (self.chiffres_non_verifies or self.classements_incorrects)
 
     @property
     def ok(self) -> bool:
@@ -89,8 +100,9 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
     rep.tables_utilisees = selectionner_tables(question, llm)
     system = SYSTEM_KPI.format(schema=catalog.render_schema(rep.tables_utilisees), kpi=catalog.render_kpi())
     messages = list(historique or []) + [{"role": "user", "content": question}]
+    relu = False
 
-    for _ in range(config.MAX_ESSAIS_SQL + 2):  # quelques tours de plus pour la réponse finale
+    for _ in range(config.MAX_ESSAIS_SQL + 3):  # quelques tours de plus pour la réponse finale
         brut = llm.complete(system, messages)
         messages.append({"role": "assistant", "content": brut})
         try:
@@ -112,10 +124,14 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
                     return rep
                 messages.append({"role": "user", "content": f"ERREUR_SQL : {e}\nCorrige la requête."})
                 continue
+            tronque = df.attrs.get("tronque")
+            df = faits_kpi.trier(df)            # ordre fiable pour le tableau, le graphique et le LLM
+            df.attrs["tronque"] = tronque
+            faits = faits_kpi.calculer(df)
             rep.sql, rep.resultat = sql, df
-            note = " (résultat tronqué)" if df.attrs.get("tronque") else ""
+            note = " (résultat tronqué)" if tronque else ""
             messages.append({"role": "user", "content":
-                             f"RESULTAT_SQL{note} ({len(df)} lignes) :\n{_apercu(df)}\n"
+                             f"RESULTAT_SQL{note} ({len(df)} lignes) :\n{_apercu(df)}\n{faits.texte}\n"
                              "Si le résultat répond à la question, renvoie l'action final. Sinon, une nouvelle requête."})
             continue
 
@@ -125,12 +141,33 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
                 return rep
             rep.reponse = action.get("reponse", "")
             rep.graphique = valider_graphique(action.get("graphique") or {}, rep.resultat)
-            return rep
+            if verifier(rep, question) or relu:
+                return rep
+            # Une seule relecture : on signale précisément les erreurs au LLM pour qu'il corrige.
+            relu = True
+            messages.append({"role": "user", "content":
+                             "RESULTAT_SQL inchangé. VERIFICATION : ta réponse contient des erreurs.\n"
+                             + "".join(f"- chiffre absent des données : {c}\n" for c in rep.chiffres_non_verifies)
+                             + "".join(f"- classement faux : {c}\n" for c in rep.classements_incorrects)
+                             + "Réécris l'action final en recopiant uniquement les valeurs et le classement "
+                               "de FAITS_CALCULES."})
+            continue
 
         messages.append({"role": "user", "content": "Action inconnue. Utilise 'sql' ou 'final'."})
 
     rep.erreur = rep.erreur or "L'agent n'a pas conclu dans le nombre de tours autorisé."
     return rep
+
+
+def verifier(rep: ReponseKPI, question: str = "") -> bool:
+    """Contrôle anti-hallucination de la réponse : chiffres et classements cités contre le résultat SQL."""
+    if rep.resultat.empty or not rep.reponse:
+        rep.chiffres_non_verifies, rep.classements_incorrects = [], []
+        return True
+    faits = faits_kpi.calculer(rep.resultat)
+    rep.chiffres_non_verifies = faits_kpi.chiffres_non_verifies(rep.reponse, faits, question)
+    rep.classements_incorrects = faits_kpi.classements_incorrects(rep.reponse, faits)
+    return rep.verifiee
 
 
 def valider_graphique(g: dict, df: pd.DataFrame) -> dict:

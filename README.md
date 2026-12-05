@@ -90,6 +90,11 @@ dans le dictionnaire. Aucune ligne de code à modifier.
 3. La requête s'exécute en **lecture seule** (SQLite `mode=ro` + filtre : SELECT uniquement, une requête à la fois).
 4. En cas d'erreur, le message d'erreur est renvoyé au LLM qui corrige sa requête (3 essais maximum).
 5. Le graphique proposé est vérifié par rapport aux colonnes réellement obtenues.
+6. Le résultat est trié en Python, qui calcule aussi les rangs, écarts, parts, total, minimum et maximum
+   (`src/faits_kpi.py`). Le LLM recopie ce classement, il n'en établit jamais un lui-même.
+7. La réponse rédigée est contrôlée : chaque chiffre et chaque classement cité (« en tête », « suivi de »,
+   « 2e », « le plus bas »…) doit correspondre aux données. En cas d'erreur, le LLM est relancé une fois avec
+   la liste des erreurs ; si elle persiste, l'application affiche un avertissement.
 
 ## Comparer les LLM
 

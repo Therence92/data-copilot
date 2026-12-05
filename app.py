@@ -132,6 +132,12 @@ with tab_kpi:
             if r.erreur:
                 st.error(r.erreur)
             st.write(r.reponse)
+            if r.classements_incorrects:
+                st.warning("⚠ Classement à vérifier : " + " · ".join(r.classements_incorrects))
+            if r.chiffres_non_verifies:
+                st.warning("⚠ Chiffres absents des données, à vérifier : " + ", ".join(r.chiffres_non_verifies))
+            elif r.reponse and not r.resultat.empty and not r.classements_incorrects:
+                st.caption("✔ Chiffres et classements vérifiés automatiquement dans le résultat SQL.")
             fig = graphique_plotly(r.resultat, r.graphique)
             if fig:
                 st.plotly_chart(fig, width="stretch", key=f"fig{i}{id(r)}")
