@@ -132,16 +132,32 @@ s'affichent « n.d. » et le commentaire n'en parle pas.
 ## Comparer les LLM
 
 ```bash
+# un seul modèle (celui du .env)
+python -m benchmark.run_benchmark --providers groq
+# plusieurs modèles Groq, avec une pause pour rester dans le quota gratuit
+python -m benchmark.run_benchmark --providers groq --pause 10 --modeles openai/gpt-oss-120b openai/gpt-oss-20b llama-3.3-70b-versatile
+# plusieurs fournisseurs (une clé API par fournisseur)
 python -m benchmark.run_benchmark --providers groq claude openai
 ```
 
 Le script pose les 20 questions de `benchmark/questions.yaml` et compare chaque résultat à une requête
 de référence écrite à la main. Il mesure le taux de bonnes réponses, le nombre d'essais SQL, le temps
-et les tokens. Le détail est enregistré en CSV.
+et les tokens. Les erreurs d'API (quota dépassé, clé invalide) sont comptées à part, car elles ne disent
+rien de la qualité du modèle. Le détail est enregistré en CSV et le tableau ci-dessous est affiché,
+prêt à coller.
 
-| Fournisseur | Modèle | Bonnes réponses | Temps moyen |
-|---|---|---|---|
-| *à compléter après votre exécution* | | | |
+| Fournisseur | Modèle | Bonnes réponses | Essais SQL moyens | Secondes / question | Erreurs d'API |
+|---|---|---|---|---|---|
+| *à compléter après votre exécution* | | | | | |
+
+**Ce qui améliore la fiabilité** (mesuré avec ce banc de test) :
+- des **exemples de requêtes correctes** (few-shot) dans le dictionnaire (`exemples_sql`), qui montrent
+  au LLM des gabarits (top N, taux d'atteinte, période entre deux dates, part du total). Ils sont
+  volontairement différents des questions du banc de test, un test le vérifie ;
+- la **période couverte par les données** rappelée dans le prompt (`periode_sql`), pour que le modèle
+  n'affirme pas « pas de données » sur une date qu'il croit future ;
+- une **relance** si le modèle conclut sans avoir interrogé la base ;
+- de **nouvelles tentatives automatiques** quand le quota par minute de l'API est dépassé (`LLM_MAX_RETRIES`).
 
 ## Tests
 

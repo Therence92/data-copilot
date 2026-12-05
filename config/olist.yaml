@@ -176,6 +176,32 @@ regles_metier:
   - "Pour compter des clients, utiliser customers.customer_unique_id (customer_id change à chaque commande)."
   - "Régions : customers.customer_region (macro-région IBGE) ou customers.customer_state (État). Catégories : products.product_category_name_english."
 
+# Période couverte par les données (rappelée au LLM).
+periode_sql: "SELECT MIN(substr(order_purchase_timestamp, 1, 10)), MAX(substr(order_purchase_timestamp, 1, 10)) FROM orders"
+
+# Exemples question -> SQL montrés au LLM (few-shot) : des gabarits de requête propres à cette base.
+exemples_sql:
+  - question: "Top 5 des États clients par nombre de commandes en 2017"
+    sql: >-
+      SELECT c.customer_state AS etat, COUNT(DISTINCT o.order_id) AS nb_commandes
+      FROM orders o JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status NOT IN ('canceled', 'unavailable') AND o.order_purchase_timestamp LIKE '2017-%'
+      GROUP BY c.customer_state ORDER BY nb_commandes DESC LIMIT 5
+  - question: "CA et frais de port par mois au 1er semestre 2018"
+    sql: >-
+      SELECT substr(o.order_purchase_timestamp, 1, 7) AS mois, ROUND(SUM(i.price), 2) AS ca,
+             ROUND(SUM(i.freight_value), 2) AS frais_port
+      FROM order_items i JOIN orders o ON o.order_id = i.order_id
+      WHERE o.order_status NOT IN ('canceled', 'unavailable')
+        AND substr(o.order_purchase_timestamp, 1, 10) BETWEEN '2018-01-01' AND '2018-06-30'
+      GROUP BY 1 ORDER BY 1
+  - question: "Nombre de clients uniques par macro-région"
+    sql: >-
+      SELECT c.customer_region AS region, COUNT(DISTINCT c.customer_unique_id) AS nb_clients
+      FROM orders o JOIN customers c ON c.customer_id = o.customer_id
+      WHERE o.order_status NOT IN ('canceled', 'unavailable')
+      GROUP BY c.customer_region
+
 # Paramètres du commentaire CODIR : quoi agréger par mois, par « région » et par « catégorie ».
 codir:
   libelle_region: "Macro-région du client"

@@ -80,6 +80,46 @@ tables:
     jointures_conseillees:
       - "objectifs.region = clients.region ET objectifs.mois = substr(ventes.date_vente, 1, 7)"
 
+# Période couverte par les données : rappelée au LLM pour qu'il n'invente pas un « pas de données ».
+periode_sql: "SELECT MIN(date_vente), MAX(date_vente) FROM ventes"
+
+# Exemples question -> SQL montrés au LLM (few-shot). Ils enseignent des « gabarits » de requête
+# (top N, taux d'atteinte, période entre deux dates, part du total...). Ne pas y recopier les
+# questions du banc de test (benchmark/questions.yaml), sinon le score ne mesure plus rien.
+exemples_sql:
+  - question: "Top 3 des produits Premium par marge brute en 2026"
+    sql: >-
+      SELECT p.nom_produit, ROUND(SUM(v.ca - v.cout), 2) AS marge
+      FROM ventes v JOIN produits p ON p.produit_id = v.produit_id
+      WHERE v.quantite > 0 AND p.gamme = 'Premium' AND v.date_vente BETWEEN '2026-01-01' AND '2026-12-31'
+      GROUP BY p.produit_id, p.nom_produit ORDER BY marge DESC LIMIT 3
+  - question: "Taux d'atteinte de l'objectif, toutes régions confondues, par mois en 2025"
+    sql: >-
+      WITH r AS (SELECT substr(v.date_vente, 1, 7) AS mois, SUM(v.ca) AS ca FROM ventes v
+                 WHERE v.quantite > 0 AND v.date_vente BETWEEN '2025-01-01' AND '2025-12-31' GROUP BY 1),
+           o AS (SELECT mois, SUM(objectif_ca) AS objectif FROM objectifs WHERE mois LIKE '2025-%' GROUP BY mois)
+      SELECT r.mois, ROUND(r.ca, 2) AS ca, ROUND(o.objectif, 2) AS objectif,
+             ROUND(r.ca * 1.0 / NULLIF(o.objectif, 0), 4) AS taux_atteinte
+      FROM r JOIN o ON o.mois = r.mois ORDER BY r.mois
+  - question: "Nombre de clients actifs par région au 2e trimestre 2026"
+    sql: >-
+      SELECT c.region, COUNT(DISTINCT v.client_id) AS nb_clients_actifs
+      FROM ventes v JOIN clients c ON c.client_id = v.client_id
+      WHERE v.quantite > 0 AND v.date_vente BETWEEN '2026-04-01' AND '2026-06-30'
+      GROUP BY c.region
+  - question: "Part de chaque catégorie dans le CA de 2026"
+    sql: >-
+      SELECT p.categorie, ROUND(SUM(v.ca), 2) AS ca,
+             ROUND(SUM(v.ca) * 1.0 / (SELECT SUM(ca) FROM ventes WHERE quantite > 0 AND date_vente LIKE '2026-%'), 4) AS part_ca
+      FROM ventes v JOIN produits p ON p.produit_id = v.produit_id
+      WHERE v.quantite > 0 AND v.date_vente LIKE '2026-%'
+      GROUP BY p.categorie
+  - question: "Taux de marge des clients indépendants (sans groupe) en 2025"
+    sql: >-
+      SELECT ROUND(SUM(v.ca - v.cout) * 1.0 / NULLIF(SUM(v.ca), 0), 4) AS taux_marge
+      FROM ventes v JOIN clients c ON c.client_id = v.client_id
+      WHERE v.quantite > 0 AND c.groupe_id IS NULL AND v.date_vente LIKE '2025-%'
+
 # Couche sémantique : chaque KPI n'est défini qu'une seule fois.
 kpi:
   ca:

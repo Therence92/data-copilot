@@ -28,6 +28,7 @@ _DICTIONNAIRE_PATH_ENV = os.getenv("DICTIONNAIRE_PATH")
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "mock").lower()   # claude | openai | groq | mock
 LLM_MODEL = os.getenv("LLM_MODEL", "")                       # vide = modèle par défaut du fournisseur
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0"))
+LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "6"))     # nouvelles tentatives si quota dépassé (429)
 
 MAX_LIGNES_RESULTAT = int(os.getenv("MAX_LIGNES_RESULTAT", "500"))
 MAX_ESSAIS_SQL = int(os.getenv("MAX_ESSAIS_SQL", "3"))

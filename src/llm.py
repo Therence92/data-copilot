@@ -63,7 +63,8 @@ class ClaudeLLM(BaseLLM):
 
     def __post_init__(self):
         import anthropic
-        self.client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+        self.client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"],
+                                          max_retries=config.LLM_MAX_RETRIES)
 
     def _complete(self, system, messages):
         resp = self.client.messages.create(
@@ -82,7 +83,10 @@ class OpenAICompatibleLLM(BaseLLM):
 
     def __post_init__(self):
         from openai import OpenAI
-        self.client = OpenAI(api_key=os.environ[self.key_env], base_url=self.base_url)
+        # max_retries : en cas de quota dépassé (erreur 429), le SDK attend le délai indiqué
+        # par l'API puis réessaie, au lieu d'échouer (cas fréquent avec l'offre gratuite de Groq).
+        self.client = OpenAI(api_key=os.environ[self.key_env], base_url=self.base_url,
+                             max_retries=config.LLM_MAX_RETRIES)
 
     def _complete(self, system, messages):
         resp = self.client.chat.completions.create(
@@ -150,6 +154,7 @@ def get_llm(provider: str | None = None, model: str | None = None) -> BaseLLM:
 
 def extract_json(text: str) -> dict:
     """Extrait le premier objet JSON d'une réponse (tolère ```json ... ``` et du texte autour)."""
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)  # raisonnement visible (Qwen...)
     text = re.sub(r"```(?:json)?", "", text)
     start = text.find("{")
     if start < 0:
