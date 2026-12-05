@@ -35,6 +35,8 @@ RÈGLES :
 - Utilise les définitions de KPI officielles et les règles métier ci-dessus.
 - Donne des alias clairs aux colonnes calculées (ca, marge, taux_marge...). Arrondis avec ROUND.
 - La dernière date disponible s'obtient avec MAX(date_vente) ; "ce mois-ci" = dernier mois disponible.
+- "Les N derniers mois" = N mois calendaires COMPLETS finissant au dernier mois disponible, jamais une fenêtre
+  au jour près (date(..., '-12 months') coupe le premier mois). Utilise la règle métier correspondante.
 - Dans "reponse", ne cite QUE des chiffres présents dans le résultat SQL ou dans FAITS_CALCULES,
   recopiés tels qu'ils y sont écrits. Si la question est ambiguë, précise l'hypothèse retenue.
   Si la question n'est pas répondable avec la base, dis-le.
@@ -60,6 +62,7 @@ class ReponseKPI:
     essais: int = 0
     erreur: str = ""
     trace: list[dict] = field(default_factory=list)
+    avertissements: list[str] = field(default_factory=list)
     chiffres_non_verifies: list[str] = field(default_factory=list)
     classements_incorrects: list[str] = field(default_factory=list)
 
@@ -101,6 +104,7 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
     system = SYSTEM_KPI.format(schema=catalog.render_schema(rep.tables_utilisees), kpi=catalog.render_kpi())
     messages = list(historique or []) + [{"role": "user", "content": question}]
     relu = False
+    mois_signales = False
 
     for _ in range(config.MAX_ESSAIS_SQL + 3):  # quelques tours de plus pour la réponse finale
         brut = llm.complete(system, messages)
@@ -127,6 +131,22 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
             tronque = df.attrs.get("tronque")
             df = faits_kpi.trier(df)            # ordre fiable pour le tableau, le graphique et le LLM
             df.attrs["tronque"] = tronque
+            partiels = faits_kpi.mois_partiels(df, sql, *_bornes_donnees())
+            if partiels and not mois_signales and rep.essais < config.MAX_ESSAIS_SQL:
+                # 1re détection : on demande au LLM de réécrire la requête sur des mois complets
+                mois_signales = True
+                messages.append({"role": "user", "content":
+                                 "VERIFICATION : mois incomplet en bord de série ("
+                                 + " ; ".join(f"{p.mois} : {p.raison}" for p in partiels)
+                                 + "). Réécris la requête sur des mois calendaires COMPLETS "
+                                   "(règle « les N derniers mois »)."})
+                continue
+            if partiels:
+                # toujours présent : on l'écarte pour ne pas fausser l'évolution, et on le dit
+                df = faits_kpi.retirer_mois(df, [p.mois for p in partiels])
+                rep.avertissements.append(
+                    "Mois incomplet écarté de la série : "
+                    + " ; ".join(f"{p.mois} ({p.raison})" for p in partiels) + ".")
             faits = faits_kpi.calculer(df)
             rep.sql, rep.resultat = sql, df
             note = " (résultat tronqué)" if tronque else ""
@@ -157,6 +177,15 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
 
     rep.erreur = rep.erreur or "L'agent n'a pas conclu dans le nombre de tours autorisé."
     return rep
+
+
+def _bornes_donnees() -> tuple[str | None, str | None]:
+    """Première et dernière date de vente (pour repérer un mois de bord incomplet)."""
+    try:
+        b = db.run_select("SELECT MIN(date_vente) AS d1, MAX(date_vente) AS d2 FROM ventes")
+        return str(b.d1.iloc[0])[:10], str(b.d2.iloc[0])[:10]
+    except Exception:  # base sans table ventes : pas de contrôle de bornes
+        return None, None
 
 
 def verifier(rep: ReponseKPI, question: str = "") -> bool:
