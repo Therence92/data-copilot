@@ -17,6 +17,7 @@ def _normaliser(q: str) -> str:
 @pytest.mark.parametrize("source", ["dictionnaire", "olist"])
 def test_exemples_sql_valides_et_distincts_du_benchmark(source):
     config.activer_source(source)
+    db.preparer_base()  # décompresse data/olist.db.xz au premier lancement
     try:
         exemples = catalog.load().get("exemples_sql") or []
         assert len(exemples) >= 3
