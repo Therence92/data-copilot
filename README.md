@@ -98,6 +98,9 @@ dans le dictionnaire. Aucune ligne de code à modifier.
 7. La réponse rédigée est contrôlée : chaque chiffre et chaque classement cité (« en tête », « suivi de »,
    « 2e », « le plus bas »…) doit correspondre aux données. En cas d'erreur, le LLM est relancé une fois avec
    la liste des erreurs ; si elle persiste, l'application affiche un avertissement.
+8. « Les N derniers mois » = N mois calendaires complets. Si une série mensuelle commence ou finit par un mois
+   incomplet (fenêtre au jour près, données arrêtées en cours de mois, valeur anormalement basse), le LLM doit
+   réécrire sa requête ; à défaut, le mois est écarté et l'application le signale.
 
 ## Comparer les LLM
 

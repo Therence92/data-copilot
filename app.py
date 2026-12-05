@@ -132,6 +132,8 @@ with tab_kpi:
             if r.erreur:
                 st.error(r.erreur)
             st.write(r.reponse)
+            for a in r.avertissements:
+                st.info("ℹ " + a)
             if r.classements_incorrects:
                 st.warning("⚠ Classement à vérifier : " + " · ".join(r.classements_incorrects))
             if r.chiffres_non_verifies:
