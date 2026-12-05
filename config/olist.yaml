@@ -95,7 +95,8 @@ tables:
     colonnes:
       product_id:                    { type: entier, description: "Identifiant produit", obligatoire: true }
       product_category_name:         { type: texte, description: "Catégorie en portugais", obligatoire: true }
-      product_category_name_english: { type: texte, description: "Catégorie en anglais (à privilégier dans les réponses)" }
+      product_category_name_fr:      { type: texte, description: "Catégorie en français (à utiliser dans les réponses)" }
+      product_category_name_english: { type: texte, description: "Catégorie en anglais (traduction fournie par Olist)" }
       product_photos_qty:            { type: entier, description: "Nombre de photos sur la fiche produit", min: 1 }
       product_weight_g:              { type: decimal, description: "Poids en grammes", min: 1 }
       product_length_cm:             { type: decimal, description: "Longueur en cm", min: 1 }
@@ -174,7 +175,8 @@ regles_metier:
   - "« Les N derniers mois » = les N mois calendaires COMPLETS qui se terminent au dernier mois disponible (jamais une fenêtre glissante au jour près). Filtre : substr(orders.order_purchase_timestamp, 1, 7) >= strftime('%Y-%m', (SELECT MAX(order_purchase_timestamp) FROM orders), 'start of month', '-(N-1) months'), ex. N = 12 → '-11 months'."
   - "Une commande peut avoir plusieurs articles et plusieurs paiements : compter les commandes avec COUNT(DISTINCT orders.order_id), et ne jamais joindre order_items et order_payments dans la même agrégation (double comptage) : agréger chaque table séparément puis joindre."
   - "Pour compter des clients, utiliser customers.customer_unique_id (customer_id change à chaque commande)."
-  - "Régions : customers.customer_region (macro-région IBGE) ou customers.customer_state (État). Catégories : products.product_category_name_english."
+  - "Moyens de paiement (order_payments.payment_type), à traduire dans les réponses : credit_card = carte de crédit, boleto = boleto (paiement en espèces sur facture), voucher = bon d'achat, debit_card = carte de débit."
+  - "Régions : customers.customer_region (macro-région IBGE) ou customers.customer_state (État). Catégories : products.product_category_name_fr (libellé français)."
 
 # Période couverte par les données (rappelée au LLM).
 periode_sql: "SELECT MIN(substr(order_purchase_timestamp, 1, 10)), MAX(substr(order_purchase_timestamp, 1, 10)) FROM orders"
@@ -208,7 +210,7 @@ codir:
   libelle_categorie: "Catégorie de produit"
   sql_base: >-
     SELECT substr(o.order_purchase_timestamp, 1, 7) AS mois, c.customer_region AS region,
-           COALESCE(p.product_category_name_english, p.product_category_name, 'non renseignée') AS categorie,
+           COALESCE(p.product_category_name_fr, p.product_category_name, 'Non renseignée') AS categorie,
            SUM(i.price) AS ca, COUNT(*) AS nb_lignes
     FROM order_items i
     JOIN orders o ON o.order_id = i.order_id

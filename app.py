@@ -13,6 +13,7 @@ import streamlit as st
 
 from src import agent_kpi, catalog, commentary, config, db, export, quality
 from src.llm import DEFAULT_MODELS, get_llm
+from src.texte import md
 
 st.set_page_config(page_title="Data Copilot commercial", page_icon="📊", layout="wide")
 
@@ -99,7 +100,7 @@ with st.sidebar:
     st.session_state._source_precedente = source
     info = config.info_source()
     if info.get("description"):
-        st.caption(info["description"])
+        st.caption(md(info["description"]))
     if info.get("licence"):
         st.caption(f"Source : [{info.get('credit', info.get('libelle'))}]({info.get('url', '')}) · licence {info['licence']}")
     idx = FOURNISSEURS.index(config.LLM_PROVIDER) if config.LLM_PROVIDER in FOURNISSEURS else 0
@@ -113,7 +114,7 @@ with st.sidebar:
     st.progress(rq.score / 100)
     with st.expander("Tables disponibles"):
         for t, spec in catalog.tables().items():
-            st.markdown(f"**{t}** – {spec.get('description', '')}")
+            st.markdown(f"**{t}** – {md(spec.get('description', ''))}")
     try:
         s = llm().stats
         st.caption(f"Appels LLM : {s.appels} · {s.secondes:.1f} s · tokens {s.tokens_entree}/{s.tokens_sortie}")
@@ -145,16 +146,16 @@ with tab_kpi:
 
     for i, r in enumerate(reversed(st.session_state.reponses)):
         with st.container(border=True):
-            st.markdown(f"**❓ {r.question}**")
+            st.markdown(f"**❓ {md(r.question)}**")
             if r.erreur:
-                st.error(r.erreur)
-            st.write(r.reponse)
+                st.error(md(r.erreur))
+            st.markdown(md(r.reponse))
             for a in r.avertissements:
-                st.info("ℹ " + a)
+                st.info("ℹ " + md(a))
             if r.classements_incorrects:
-                st.warning("⚠ Classement à vérifier : " + " · ".join(r.classements_incorrects))
+                st.warning("⚠ Classement à vérifier : " + md(" · ".join(r.classements_incorrects)))
             if r.chiffres_non_verifies:
-                st.warning("⚠ Chiffres absents des données, à vérifier : " + ", ".join(r.chiffres_non_verifies))
+                st.warning("⚠ Chiffres absents des données, à vérifier : " + md(", ".join(r.chiffres_non_verifies)))
             elif r.reponse and not r.resultat.empty and not r.classements_incorrects:
                 st.caption("✔ Chiffres et classements vérifiés automatiquement dans le résultat SQL.")
             fig = graphique_plotly(r.resultat, r.graphique)
@@ -183,14 +184,14 @@ with tab_qualite:
 
     for ctrl in [c for c in rq.controles if c.anomalies]:
         with st.expander(f"{ctrl.table} · {ctrl.controle} — {ctrl.anomalies} anomalie(s)"):
-            st.caption(ctrl.correction)
+            st.caption(md(ctrl.correction))
             st.dataframe(ctrl.exemples, width="stretch", hide_index=True)
 
     if st.button("🧠 Plan d'action priorisé (LLM)") and quota_ok():
         with st.spinner("Analyse…"):
             st.session_state.plan_qualite = quality.synthese(rq, llm())
     if st.session_state.get("plan_qualite"):
-        st.info(st.session_state.plan_qualite)
+        st.info(md(st.session_state.plan_qualite))
 
     detail = rq.anomalies_detaillees()
     buf = io.BytesIO()
@@ -231,9 +232,9 @@ with tab_codir:
             st.session_state[f"com_{m}"] = commentary.generer(m, llm())
     com = st.session_state.get(f"com_{m}")
     if com:
-        st.markdown(com.texte)
+        st.markdown(md(com.texte))
         if com.chiffres_non_verifies:
-            st.warning("⚠ Chiffres absents des données calculées, à vérifier : " + ", ".join(com.chiffres_non_verifies))
+            st.warning("⚠ Chiffres absents des données calculées, à vérifier : " + md(", ".join(com.chiffres_non_verifies)))
         else:
             st.success("✔ Tous les chiffres du commentaire proviennent des données calculées.")
         long = com.tableau_regions[["region", "ca"]]
