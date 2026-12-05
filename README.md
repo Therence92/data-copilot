@@ -1,5 +1,7 @@
 # 📊 Data Copilot commercial
 
+** Essayer la démo en ligne : https://data-copilot-thierry.streamlit.app**
+
 **Fiabiliser la donnée → l'explorer en langage naturel → la commenter pour la direction.**
 
 Un assistant IA pour Data Analyst, en trois modules reliés à une même base commerciale
