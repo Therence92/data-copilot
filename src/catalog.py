@@ -87,7 +87,34 @@ def render_kpi() -> str:
         lines.append(f"  - {k} ({v['libelle']}) = {v['sql']}")
     lines.append("REGLES METIER :")
     lines += [f"  - {r}" for r in d.get("regles_metier", [])]
+    periode = periode_donnees()
+    if periode:
+        lines.append(f"PERIODE DES DONNEES : du {periode[0]} au {periode[1]}. Toute question sur cette période "
+                     "a une réponse dans la base : interroge-la, même si la date te paraît future.")
+    exemples = d.get("exemples_sql") or []
+    if exemples:
+        lines.append("EXEMPLES DE REQUETES CORRECTES (gabarits à adapter, pas des réponses toutes faites) :")
+        for ex in exemples:
+            lines.append(f"  Q : {ex['question']}")
+            lines.append(f"  SQL : {' '.join(ex['sql'].split())}")
     return "\n".join(lines)
+
+
+def periode_donnees() -> tuple[str, str] | None:
+    """Première et dernière date des données, via la requête `periode_sql` du dictionnaire."""
+    sql = load().get("periode_sql")
+    if not sql:
+        return None
+    return _periode(str(config.db_path()), sql)
+
+
+@lru_cache
+def _periode(base: str, sql: str) -> tuple[str, str] | None:
+    try:
+        ligne = db.run_select(sql, 1).iloc[0]
+        return str(ligne.iloc[0])[:10], str(ligne.iloc[1])[:10]
+    except Exception:  # base absente ou requête invalide : on n'affiche pas la période
+        return None
 
 
 def render_table_summaries() -> str:

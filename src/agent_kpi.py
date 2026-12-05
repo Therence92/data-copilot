@@ -102,6 +102,7 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
     system = SYSTEM_KPI.format(schema=catalog.render_schema(rep.tables_utilisees), kpi=catalog.render_kpi())
     messages = list(historique or []) + [{"role": "user", "content": question}]
     relu = False
+    relance_sans_sql = False
 
     for _ in range(config.MAX_ESSAIS_SQL + 3):  # quelques tours de plus pour la réponse finale
         brut = llm.complete(system, messages)
@@ -138,6 +139,15 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
 
         if action.get("action") == "final":
             if rep.resultat.empty and not rep.sql:
+                if not relance_sans_sql and not historique:
+                    # Conclure sans avoir interrogé la base est presque toujours une erreur
+                    # (ex. le modèle croit qu'une date est « dans le futur ») : une relance.
+                    relance_sans_sql = True
+                    messages.append({"role": "user", "content":
+                                     "VERIFICATION : tu conclus sans avoir interrogé la base. Si la question porte "
+                                     "sur les données (voir PERIODE DES DONNEES), exécute d'abord une requête SQL. "
+                                     "Sinon, renvoie de nouveau ton action final."})
+                    continue
                 rep.reponse = action.get("reponse", "")
                 return rep
             rep.reponse = action.get("reponse", "")
