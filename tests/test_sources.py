@@ -159,3 +159,10 @@ def test_exports_olist(olist, llm):
     assert len(prs.slides) == 2
     r = agent_kpi.demander("CA par macro-région", llm)
     assert load_workbook(io.BytesIO(export.excel_reponse(r.question, r.resultat, r.graphique, r.sql, 99.0)))
+
+
+def test_bornes_des_donnees_selon_la_source(olist):
+    assert agent_kpi._bornes_donnees() == ("2017-01-05", "2018-08-31")
+    config.activer_source("dictionnaire")
+    d1, d2 = agent_kpi._bornes_donnees()
+    assert d1 and d2 and d1 < d2

@@ -105,7 +105,7 @@ Ce qu'un dictionnaire peut déclarer, en plus des tables et des KPI :
 | Bloc | Rôle |
 |---|---|
 | `source:` | nom affiché, base SQLite (`base`), archive compressée ou script de génération, devise, licence |
-| `table_faits:` | table des transactions (pour repérer les fiches jamais utilisées) |
+| `table_faits:`, `date_transactions:` | table et colonne de date des transactions (fiches jamais utilisées, mois incomplets) |
 | `controles_sql:` | contrôles qualité métier écrits en SQL (ex. « commande livrée sans date de livraison ») |
 | `codir:` | requête qui donne le CA par mois, « région » et « catégorie » pour le commentaire CODIR, objectifs facultatifs |
 | `exemples_questions:` | questions proposées dans l'onglet Copilote KPI |
@@ -125,6 +125,9 @@ s'affichent « n.d. » et le commentaire n'en parle pas.
 7. La réponse rédigée est contrôlée : chaque chiffre et chaque classement cité (« en tête », « suivi de »,
    « 2e », « le plus bas »…) doit correspondre aux données. En cas d'erreur, le LLM est relancé une fois avec
    la liste des erreurs ; si elle persiste, l'application affiche un avertissement.
+8. « Les N derniers mois » = N mois calendaires complets. Si une série mensuelle commence ou finit par un mois
+   incomplet (fenêtre au jour près, données arrêtées en cours de mois, valeur anormalement basse), le LLM doit
+   réécrire sa requête ; à défaut, le mois est écarté et l'application le signale.
 
 ## Comparer les LLM
 

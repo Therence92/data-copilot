@@ -17,6 +17,7 @@ source:
 
 # Table des transactions : sert à repérer les fiches jamais utilisées (ex. commandes sans article).
 table_faits: order_items
+date_transactions: orders.order_purchase_timestamp   # sert à repérer un mois incomplet en début ou fin de données
 
 tables:
   orders:
@@ -169,7 +170,8 @@ regles_metier:
   - "Montants en réais brésiliens (R$). Le CA par défaut est SUM(order_items.price), hors frais de port."
   - "Exclure des KPI de vente les commandes annulées ou indisponibles : orders.order_status NOT IN ('canceled', 'unavailable')."
   - "La date de référence d'une commande est orders.order_purchase_timestamp ; le mois s'obtient avec substr(order_purchase_timestamp, 1, 7)."
-  - "Données de janvier 2017 à août 2018. « Ce mois-ci » = MAX(substr(orders.order_purchase_timestamp, 1, 7))."
+  - "Données de janvier 2017 à août 2018. « Le mois dernier » / « ce mois-ci » = le dernier mois disponible : substr(orders.order_purchase_timestamp, 1, 7) = (SELECT MAX(substr(order_purchase_timestamp, 1, 7)) FROM orders)."
+  - "« Les N derniers mois » = les N mois calendaires COMPLETS qui se terminent au dernier mois disponible (jamais une fenêtre glissante au jour près). Filtre : substr(orders.order_purchase_timestamp, 1, 7) >= strftime('%Y-%m', (SELECT MAX(order_purchase_timestamp) FROM orders), 'start of month', '-(N-1) months'), ex. N = 12 → '-11 months'."
   - "Une commande peut avoir plusieurs articles et plusieurs paiements : compter les commandes avec COUNT(DISTINCT orders.order_id), et ne jamais joindre order_items et order_payments dans la même agrégation (double comptage) : agréger chaque table séparément puis joindre."
   - "Pour compter des clients, utiliser customers.customer_unique_id (customer_id change à chaque commande)."
   - "Régions : customers.customer_region (macro-région IBGE) ou customers.customer_state (État). Catégories : products.product_category_name_english."

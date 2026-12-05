@@ -346,3 +346,62 @@ def classements_incorrects(texte: str, faits: Faits) -> list[str]:
                 erreurs.append(f"{nom(lib)} présenté comme le plus bas alors qu'il est {_rang(rangs[lib])} sur {n} "
                                f"sur « {mes_prop} »")
     return list(dict.fromkeys(erreurs))
+
+
+# ----------------------------------------------------------------------------- mois partiels en bord de série
+MOIS = re.compile(r"^\d{4}-\d{2}$")
+FENETRE_AU_JOUR = re.compile(r"'\s*[-+]\s*\d+\s+(?:days?|months?|years?)\s*'", re.IGNORECASE)
+SEUIL_PARTIEL = 0.5      # bord < 50 % de la médiane des autres mois : quasi certainement partiel
+SEUIL_FENETRE = 0.85     # avec une fenêtre au jour près dans le SQL, on est plus strict
+
+
+@dataclass
+class MoisPartiel:
+    mois: str
+    position: str        # "premier" ou "dernier"
+    raison: str
+
+
+def mois_partiels(df: pd.DataFrame, sql: str = "", premiere_date: str | None = None,
+                  derniere_date: str | None = None) -> list[MoisPartiel]:
+    """Mois incomplets en début ou en fin d'une série mensuelle.
+
+    Trois signaux : les données s'arrêtent en cours de mois ; le SQL filtre au jour près
+    (ex. date(MAX(date_vente), '-12 months')) ; la valeur du mois en bord est anormalement basse.
+    """
+    dim = dimension(df)
+    if dim is None or len(df) < 3 or not df[dim].astype(str).str.fullmatch(MOIS.pattern).all():
+        return []
+    # mesures additives seulement (un taux n'est pas faussé par un mois incomplet)
+    mesures = [c for c in colonnes_numeriques(df) if not est_taux(c, df[c])]
+    if not mesures:
+        return []
+    m = mesure_principale(df) if mesure_principale(df) in mesures else mesures[0]
+    serie = df.sort_values(dim).reset_index(drop=True)
+    mois = serie[dim].astype(str)
+    filtre_au_jour = bool(FENETRE_AU_JOUR.search(sql or "")) and "start of month" not in (sql or "").lower()
+    out = []
+    for pos, i, voisins in (("premier", 0, serie[m].iloc[1:]), ("dernier", len(serie) - 1, serie[m].iloc[:-1])):
+        v, med = serie[m].iloc[i], voisins.median()
+        raison = None
+        if pos == "dernier" and derniere_date and mois.iloc[i] == derniere_date[:7] \
+                and pd.Timestamp(derniere_date) != pd.Timestamp(derniere_date) + pd.offsets.MonthEnd(0):
+            raison = f"les données s'arrêtent le {derniere_date}, en cours de mois"
+        elif pos == "premier" and premiere_date and mois.iloc[i] == premiere_date[:7] \
+                and pd.Timestamp(premiere_date).day != 1:
+            raison = f"les données commencent le {premiere_date}, en cours de mois"
+        elif med and pd.notna(v) and med > 0:
+            ratio = v / med
+            if ratio < SEUIL_PARTIEL or (filtre_au_jour and ratio < SEUIL_FENETRE):
+                raison = (f"{m} = {formater(v, False)}, soit {formater(ratio, True)} de la médiane des autres mois"
+                          + (" ; la requête filtre au jour près" if filtre_au_jour else ""))
+        if raison:
+            out.append(MoisPartiel(mois.iloc[i], pos, raison))
+    return out
+
+
+def retirer_mois(df: pd.DataFrame, mois: list[str]) -> pd.DataFrame:
+    dim = dimension(df)
+    out = df[~df[dim].astype(str).isin(mois)].reset_index(drop=True)
+    out.attrs.update(df.attrs)
+    return out
