@@ -23,7 +23,7 @@ from . import config
 DEFAULT_MODELS = {
     "claude": "claude-sonnet-4-5",
     "openai": "gpt-4o",
-    "groq": "llama-3.3-70b-versatile",
+    "groq": "openai/gpt-oss-120b",   # 20/20 au banc de test (décembre 2026)
     "mock": "mock",
 }
 
@@ -89,10 +89,19 @@ class OpenAICompatibleLLM(BaseLLM):
                              max_retries=config.LLM_MAX_RETRIES)
 
     def _complete(self, system, messages):
-        resp = self.client.chat.completions.create(
-            model=self.model, temperature=self.temperature, max_tokens=2000,
-            messages=[{"role": "system", "content": system}, *messages],
-        )
+        from openai import BadRequestError
+        for essai in range(3):
+            try:
+                resp = self.client.chat.completions.create(
+                    model=self.model, temperature=self.temperature, max_tokens=2000,
+                    messages=[{"role": "system", "content": system}, *messages],
+                )
+                break
+            except BadRequestError as e:
+                # Les modèles gpt-oss appellent parfois un « outil » qui n'existe pas : l'API refuse
+                # la réponse (erreur 400). Un nouvel essai suffit en général.
+                if "called a tool" not in str(e) or essai == 2:
+                    raise
         if resp.usage:
             self.stats.tokens_entree += resp.usage.prompt_tokens
             self.stats.tokens_sortie += resp.usage.completion_tokens
