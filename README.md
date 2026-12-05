@@ -2,8 +2,11 @@
 
 ** Essayer la démo en ligne : https://data-copilot-thierry.streamlit.app**
 
-<img width="1325" height="846" alt="Copilote KPI - Top 10 clients" src="https://github.com/user-attachments/assets/193b757e-fe73-4149-8b9c-1092fc0c2ac5" />
+<img width="1325" height="846" alt="Copilote KPI - CA et taux de marge par région" src="https://github.com/user-attachments/assets/4b43e149-da9f-41ba-8787-cc0f1ecc71d4" />
 
+<img width="1347" height="787" alt="Qualité des données" src="https://github.com/user-attachments/assets/351ade03-c549-45f5-a675-95ebaeb8673d" />
+
+<img width="1341" height="632" alt="Commentaire CODIR" src="https://github.com/user-attachments/assets/4b8676ff-17bc-4faa-bd45-2aeab7c48728" />
 
 **Fiabiliser la donnée → l'explorer en langage naturel → la commenter pour la direction.**
 
