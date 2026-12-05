@@ -135,7 +135,7 @@ s'affichent « n.d. » et le commentaire n'en parle pas.
 # un seul modèle (celui du .env)
 python -m benchmark.run_benchmark --providers groq
 # plusieurs modèles Groq, avec une pause pour rester dans le quota gratuit
-python -m benchmark.run_benchmark --providers groq --pause 10 --modeles openai/gpt-oss-120b openai/gpt-oss-20b llama-3.3-70b-versatile
+python -m benchmark.run_benchmark --providers groq --pause 10 --modeles openai/gpt-oss-120b openai/gpt-oss-20b
 # plusieurs fournisseurs (une clé API par fournisseur)
 python -m benchmark.run_benchmark --providers groq claude openai
 ```
@@ -148,7 +148,11 @@ prêt à coller.
 
 | Fournisseur | Modèle | Bonnes réponses | Essais SQL moyens | Secondes / question | Erreurs d'API |
 |---|---|---|---|---|---|
-| *à compléter après votre exécution* | | | | | |
+| groq | `openai/gpt-oss-120b` | 20/20 (100%) | 1.00 | 12.4 | 0 |
+| groq | `openai/gpt-oss-20b` | 16/20 (80%) | 0.90 | 16.1 | 0 |
+
+*Mesuré le 5 décembre 2026 sur la base fictive, offre gratuite de Groq, avec `--pause 10`. Avant les
+améliorations ci-dessous, `openai/gpt-oss-120b` obtenait 17/20.*
 
 **Ce qui améliore la fiabilité** (mesuré avec ce banc de test) :
 - des **exemples de requêtes correctes** (few-shot) dans le dictionnaire (`exemples_sql`), qui montrent

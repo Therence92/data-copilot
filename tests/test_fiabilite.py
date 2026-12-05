@@ -81,3 +81,31 @@ def test_tableau_markdown():
           "taux_correct": 0.95, "erreurs_api": 0, "essais_sql_moyens": 1.05, "secondes_moyennes": 6.2}]
     ).set_index(["fournisseur", "modele"])
     assert "| groq | `openai/gpt-oss-120b` | 19/20 (95%) | 1.05 | 6.2 | 0 |" in tableau_markdown(synthese)
+
+
+def test_modele_indisponible_compte_comme_erreur_api():
+    assert est_erreur_api(Exception("Error code: 404 - The model `x` does not exist or you do not have access to it."))
+
+
+def test_appel_d_outil_parasite_reessaye():
+    """gpt-oss appelle parfois un outil inexistant (erreur 400) : on réessaie au lieu d'échouer."""
+    from openai import BadRequestError
+
+    from src.llm import OpenAICompatibleLLM
+
+    erreur = BadRequestError.__new__(BadRequestError)  # sans réponse HTTP : seul le message compte ici
+    erreur.args = ("Error code: 400 - Tool choice is none, but model called a tool",)
+    ok = type("R", (), {"usage": None, "choices": [type("C", (), {"message": type("M", (), {"content": "{}"})()})()]})()
+    appels = []
+
+    def create(**_):
+        appels.append(1)
+        if len(appels) == 1:
+            raise erreur
+        return ok
+
+    llm = object.__new__(OpenAICompatibleLLM)
+    llm.model, llm.temperature = "openai/gpt-oss-20b", 0.0
+    llm.client = type("Cl", (), {"chat": type("Ch", (), {"completions": type("Co", (), {"create": staticmethod(create)})()})()})()
+    assert llm._complete("sys", [{"role": "user", "content": "q"}]) == "{}"
+    assert len(appels) == 2

@@ -60,7 +60,8 @@ def meme_resultat(ref: pd.DataFrame, res: pd.DataFrame) -> bool:
 def est_erreur_api(e: Exception) -> bool:
     """Quota, clé invalide, réseau : un problème d'accès à l'API, pas une mauvaise réponse du modèle."""
     texte = f"{type(e).__name__} {e}".lower()
-    return any(m in texte for m in ("rate limit", "429", "401", "api key", "connection", "timeout", "quota"))
+    return any(m in texte for m in ("rate limit", "429", "401", "404", "does not exist", "api key",
+                                     "connection", "timeout", "quota"))
 
 
 def tableau_markdown(synthese: pd.DataFrame) -> str:
