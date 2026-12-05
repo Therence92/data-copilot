@@ -2,6 +2,9 @@
 
 ** Essayer la démo en ligne : https://data-copilot-thierry.streamlit.app**
 
+<img width="1325" height="846" alt="Copilote KPI - Top 10 clients" src="https://github.com/user-attachments/assets/193b757e-fe73-4149-8b9c-1092fc0c2ac5" />
+
+
 **Fiabiliser la donnée → l'explorer en langage naturel → la commenter pour la direction.**
 
 Un assistant IA pour Data Analyst, en trois modules reliés à une même base commerciale
