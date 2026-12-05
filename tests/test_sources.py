@@ -166,3 +166,33 @@ def test_bornes_des_donnees_selon_la_source(olist):
     config.activer_source("dictionnaire")
     d1, d2 = agent_kpi._bornes_donnees()
     assert d1 and d2 and d1 < d2
+
+
+# --- affichage -------------------------------------------------------------------
+def test_dollar_echappe_pour_streamlit():
+    from src.texte import md
+    txt = "SP en tête avec 2 190 452,45 R$, suivi de RJ (901 158,52 R$)."
+    assert md(txt) == "SP en tête avec 2 190 452,45 R\\$, suivi de RJ (901 158,52 R\\$)."
+    assert md(md(txt)) == md(txt)                    # pas de double échappement
+    assert md("CA de 1,41 M€") == "CA de 1,41 M€"    # base fictive : inchangé
+    assert md(None) == ""
+
+
+def test_categories_olist_en_francais(olist):
+    df = db.run_select("SELECT product_category_name_fr FROM products WHERE product_category_name = 'beleza_saude' LIMIT 1")
+    assert df.iloc[0, 0] == "Beauté et santé"
+    n = db.run_select("SELECT COUNT(*) AS n FROM products "
+                      "WHERE product_category_name IS NOT NULL AND product_category_name_fr IS NULL").n.iloc[0]
+    assert n == 0                                    # toutes les catégories ont un libellé français
+    c = commentary.calculer_faits("2018-08")[2]
+    assert "Beauté et santé" in set(c.categorie)
+
+
+def test_top1_elargi_en_top5(olist):
+    sql = ("SELECT p.product_category_name_fr AS categorie, ROUND(SUM(i.price), 2) AS ca FROM order_items i "
+           "JOIN products p ON p.product_id = i.product_id GROUP BY 1 ORDER BY ca DESC LIMIT 1")
+    sql2, df = agent_kpi.elargir_top1(sql, db.run_select(sql))
+    assert len(df) == 5 and sql2.endswith("LIMIT 5")
+    assert df.categorie.iloc[0] == "Beauté et santé"
+    autre = "SELECT COUNT(*) AS n FROM orders"       # une seule ligne sans LIMIT 1 : inchangé
+    assert agent_kpi.elargir_top1(autre, db.run_select(autre))[0] == autre

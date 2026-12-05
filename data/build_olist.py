@@ -13,7 +13,8 @@ Allègements (pour tenir dans GitHub et Streamlit Cloud), tous reproductibles :
     (attribués dans l'ordre alphabétique des identifiants d'origine, donc reproductibles) ;
   - dates réduites au jour (AAAA-MM-JJ), sauf l'horodatage de la commande ;
   - table de géolocalisation (1 million de lignes) et textes libres des avis non repris ;
-  - traduction anglaise des catégories ajoutée à la table products ;
+  - traductions anglaise (fournie par Olist) et française (data/olist_categories_fr.csv)
+    des catégories ajoutées à la table products ;
   - macro-région brésilienne (IBGE) ajoutée aux clients et aux vendeurs à partir de l'État.
 Les données elles-mêmes ne sont PAS nettoyées : les anomalies réelles restent visibles
 dans le module Qualité.
@@ -34,6 +35,8 @@ HERE = Path(__file__).resolve().parent
 DB_PATH = HERE / "olist.db"
 # Version compressée (xz), seule versionnée dans Git : l'application la décompresse au premier lancement.
 ARCHIVE_PATH = HERE / "olist.db.xz"
+# Traduction française des catégories (écrite pour ce projet, versionnée avec le script)
+CATEGORIES_FR = HERE / "olist_categories_fr.csv"
 
 MOIS_DEBUT, MOIS_FIN = "2017-01", "2018-08"
 
@@ -99,7 +102,9 @@ def construire(t: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
     customers = t["customers"][t["customers"].customer_id.isin(orders.customer_id)].copy()
     customers["customer_region"] = customers.customer_state.map(REGION_PAR_ETAT)
 
-    products = t["products"].merge(t["traduction"], on="product_category_name", how="left")
+    products = (t["products"].merge(t["traduction"], on="product_category_name", how="left")
+                .merge(pd.read_csv(CATEGORIES_FR), on="product_category_name", how="left")
+                .rename(columns={"categorie_fr": "product_category_name_fr"}))
     products = products[products.product_id.isin(items.product_id)].copy()
     products = products.drop(columns=["product_name_lenght", "product_description_lenght"])
     sellers = t["sellers"][t["sellers"].seller_id.isin(items.seller_id)].copy()
