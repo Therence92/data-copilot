@@ -28,6 +28,11 @@ def table_faits() -> str:
     return load().get("table_faits", "ventes")
 
 
+def date_transactions() -> str:
+    """Colonne de date des transactions, au format table.colonne."""
+    return load().get("date_transactions", "ventes.date_vente")
+
+
 def devise() -> str:
     return (load().get("source") or {}).get("devise", "€")
 
