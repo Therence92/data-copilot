@@ -1,5 +1,18 @@
 # Dictionnaire de données : la "carte" que lisent les agents.
 # Ajoutez une table ici et les trois modules la prennent en compte automatiquement.
+# Chaque fichier config/*.yaml qui a un bloc « source » est une base sélectionnable dans l'application.
+
+source:
+  libelle: "Base fictive (démo)"
+  ordre: 1
+  base: data/copilot.db
+  generateur: data.generate_data     # crée la base au premier lancement si elle est absente
+  devise: "€"
+  description: >-
+    Base commerciale B2B fictive (fontaines à eau et adoucisseurs), avec des erreurs glissées
+    volontairement pour montrer le module Qualité.
+
+table_faits: ventes
 
 tables:
   ventes:
@@ -100,4 +113,13 @@ kpi:
 regles_metier:
   - "Les ventes avec une quantité négative sont des anomalies : les exclure des KPI (WHERE ventes.quantite > 0)."
   - "Les régions sont portées par la table clients, pas par la table ventes."
+  - "La dernière date disponible s'obtient avec MAX(ventes.date_vente)."
   - "Un client 'Grand Compte' est un client dont groupe_id renvoie à un groupe de segment 'Grand Compte'."
+
+# Questions proposées dans l'onglet Copilote KPI
+exemples_questions:
+  - "Quel est le CA et le taux de marge par région en 2026 ?"
+  - "Évolution mensuelle du CA sur les 12 derniers mois"
+  - "Top 10 des clients Grands Comptes par CA en 2025"
+  - "Taux d'atteinte de l'objectif par région le mois dernier"
+question_exemple: "Ex. : quelle catégorie progresse le plus dans l'Ouest cette année ?"

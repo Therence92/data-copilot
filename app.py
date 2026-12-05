@@ -11,22 +11,24 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from src import agent_kpi, catalog, commentary, config, export, quality
+from src import agent_kpi, catalog, commentary, config, db, export, quality
 from src.llm import DEFAULT_MODELS, get_llm
 
 st.set_page_config(page_title="Data Copilot commercial", page_icon="📊", layout="wide")
-
-if not config.DB_PATH.exists():  # premier lancement (ex. Streamlit Cloud) : on génère la base fictive
-    from data import generate_data
-    generate_data.main()
 
 FOURNISSEURS = ["mock", "groq", "claude", "openai"]
 
 
 # ------------------------------------------------------------------ état
-@st.cache_resource
-def rapport_qualite():
+@st.cache_resource(show_spinner="Contrôle qualité de la base…")
+def rapport_qualite(source: str):
+    config.activer_source(source)  # le cache peut s'exécuter dans un autre fil : on fixe la source
     return quality.analyser()
+
+
+@st.cache_resource(show_spinner="Préparation de la base…")
+def preparer(source: str):
+    return db.preparer_base(source)
 
 
 def llm():
@@ -82,14 +84,32 @@ def boutons_export(prefix, df, g, xlsx: bytes, pptx: bytes, titre: str):
 with st.sidebar:
     st.title("📊 Data Copilot")
     st.caption("Fiabiliser → explorer → commenter")
+    SOURCES = config.sources()
+    cles = list(SOURCES)
+    st.selectbox("Source de données", cles, index=cles.index(config.SOURCE_DEFAUT) if config.SOURCE_DEFAUT in cles else 0,
+                 format_func=lambda k: SOURCES[k].get("libelle", k), key="source",
+                 help="Chaque source est décrite par un dictionnaire YAML dans le dossier config/.")
+    source = st.session_state.source
+    config.activer_source(source)
+    preparer(source)
+    if st.session_state.get("_source_precedente") not in (None, source):
+        # nouvelle base : les réponses précédentes ne la concernent plus
+        for k in [k for k in st.session_state if k == "reponses" or k == "plan_qualite" or k.startswith("com_")]:
+            del st.session_state[k]
+    st.session_state._source_precedente = source
+    info = config.info_source()
+    if info.get("description"):
+        st.caption(info["description"])
+    if info.get("licence"):
+        st.caption(f"Source : [{info.get('credit', info.get('libelle'))}]({info.get('url', '')}) · licence {info['licence']}")
     idx = FOURNISSEURS.index(config.LLM_PROVIDER) if config.LLM_PROVIDER in FOURNISSEURS else 0
     st.selectbox("Fournisseur LLM", FOURNISSEURS, index=idx, key="provider",
                  help="« mock » fonctionne sans clé (réponses de démonstration).")
     defaut = config.LLM_MODEL if st.session_state.provider == config.LLM_PROVIDER and config.LLM_MODEL \
         else DEFAULT_MODELS[st.session_state.provider]
     st.text_input("Modèle", value=defaut, key="model")
-    rq = rapport_qualite()
-    st.metric("Fiabilité des données", f"{rq.score:.0f}/100")
+    rq = rapport_qualite(source)
+    st.metric("Fiabilité des données", f"{int(rq.score)}/100")
     st.progress(rq.score / 100)
     with st.expander("Tables disponibles"):
         for t, spec in catalog.tables().items():
@@ -105,18 +125,15 @@ tab_kpi, tab_qualite, tab_codir = st.tabs(["💬 Copilote KPI", "🧹 Qualité d
 # ------------------------------------------------------------------ 1. Copilote KPI
 with tab_kpi:
     st.subheader("Posez une question sur vos ventes")
-    st.caption(f"Les chiffres viennent de la base (fiabilité {rq.score:.0f}/100). Le LLM écrit le SQL et commente, il ne calcule rien.")
-    exemples = ["Quel est le CA et le taux de marge par région en 2026 ?",
-                "Évolution mensuelle du CA sur les 12 derniers mois",
-                "Top 10 des clients Grands Comptes par CA en 2025",
-                "Taux d'atteinte de l'objectif par région le mois dernier"]
-    cols = st.columns(len(exemples))
+    st.caption(f"Les chiffres viennent de la base (fiabilité {int(rq.score)}/100). Le LLM écrit le SQL et commente, il ne calcule rien.")
+    exemples = catalog.load().get("exemples_questions") or []
+    cols = st.columns(max(1, len(exemples)))
     for c, ex in zip(cols, exemples):
         if c.button(ex, width="stretch"):
             st.session_state.question_kpi = ex
     st.session_state.setdefault("reponses", [])
 
-    q = st.chat_input("Ex. : quelle catégorie progresse le plus dans l'Ouest cette année ?")
+    q = st.chat_input(catalog.load().get("question_exemple", "Posez votre question…"))
     q = q or st.session_state.pop("question_kpi", None)
     if q and quota_ok():
         with st.spinner("L'agent interroge la base…"):
@@ -149,14 +166,14 @@ with tab_kpi:
                 boutons_export("reponse", r.resultat, r.graphique,
                                export.excel_reponse(r.question, r.resultat, r.graphique, r.sql, rq.score, r.reponse),
                                export.pptx_reponse(r.question, r.reponse, r.resultat, r.graphique,
-                                                   f"Source : base commerciale · fiabilité {rq.score:.0f}/100"),
+                                                   f"Source : {info.get('libelle', source)} · fiabilité {int(rq.score)}/100"),
                                r.question)
 
 # ------------------------------------------------------------------ 2. Qualité
 with tab_qualite:
     st.subheader("Contrôle qualité des données")
     c1, c2 = st.columns([1, 3])
-    c1.metric("Score global", f"{rq.score:.0f}/100")
+    c1.metric("Score global", f"{int(rq.score)}/100")
     c2.bar_chart(rq.score_par_table, horizontal=True, height=200)
     df_q = rq.to_frame()
     seulement = st.toggle("Afficher uniquement les contrôles en anomalie", value=True)
@@ -190,15 +207,22 @@ with tab_codir:
     m = st.selectbox("Mois", mois, format_func=commentary.libelle_mois)
     faits, reg, cat = commentary.calculer_faits(m)
     gf = faits["global"]
+    lib_region = faits["axes"]["region"]
     k = st.columns(4)
-    k[0].metric("CA", gf["ca_fmt"], gf["var_n1_fmt"] + " vs N-1")
-    k[1].metric("Atteinte objectif", gf["atteinte_objectif_fmt"])
-    k[2].metric("Taux de marge", gf["taux_marge_fmt"], gf["evol_taux_marge_n1_fmt"] + " vs N-1")
-    k[3].metric("Fiabilité données", f"{rq.score:.0f}/100")
+    k[0].metric("CA", gf["ca_fmt"], None if gf["var_n1_fmt"] == "n.d." else gf["var_n1_fmt"] + " vs N-1")
+    k[1].metric("Atteinte objectif", gf["atteinte_objectif_fmt"],
+                help=None if commentary.a_objectifs() else "Pas d'objectifs dans cette source.")
+    k[2].metric("Taux de marge", gf["taux_marge_fmt"],
+                None if gf["evol_taux_marge_n1_fmt"] == "n.d." else gf["evol_taux_marge_n1_fmt"] + " vs N-1",
+                help=None if commentary.a_marge() else "Pas de coût de revient dans cette source.")
+    k[3].metric("Fiabilité données", f"{int(rq.score)}/100")
+    series = {"ca": "CA", "ca_n1": "CA N-1", "objectif": "Objectif"}
+    if reg["objectif"].isna().all():
+        series.pop("objectif")
     st.plotly_chart(graphique_plotly(
-        reg[["region", "ca", "ca_n1", "objectif"]].rename(columns={"ca": "CA", "ca_n1": "CA N-1", "objectif": "Objectif"})
-        .melt(id_vars="region", var_name="série", value_name="montant"),
-        {"type": "barres", "x": "region", "y": "montant", "couleur": "série"}), width="stretch")
+        reg[["region", *series]].rename(columns={**series, "region": lib_region})
+        .melt(id_vars=lib_region, var_name="série", value_name="montant"),
+        {"type": "barres", "x": lib_region, "y": "montant", "couleur": "série"}), width="stretch")
 
     if st.button("✍️ Rédiger le commentaire") and quota_ok():
         with st.spinner("Rédaction…"):
@@ -213,4 +237,4 @@ with tab_codir:
         long = com.tableau_regions[["region", "ca"]]
         boutons_export("codir", long, {"type": "barres", "x": "region", "y": "ca"},
                        export.excel_commentaire(com), export.pptx_commentaire(com),
-                       f"CA par région – {commentary.libelle_mois(m)}")
+                       f"CA par {lib_region.lower()} – {commentary.libelle_mois(m)}")

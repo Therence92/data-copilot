@@ -20,6 +20,8 @@ from pptx.dml.color import RGBColor  # noqa: E402
 from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION  # noqa: E402
 from pptx.util import Inches, Pt  # noqa: E402
 
+from . import catalog  # noqa: E402
+
 BLEU = "#1F4E79"
 BLEU_RGB = RGBColor(0x1F, 0x4E, 0x79)
 GRIS_RGB = RGBColor(0x59, 0x59, 0x59)
@@ -41,6 +43,20 @@ def _format_colonne(nom: str) -> str:
     return "nombre"
 
 
+def _format_monnaie() -> str:
+    """Format Excel des montants, dans la devise de la source active."""
+    d = catalog.devise()
+    return "# ##0 €" if d == "€" else f'# ##0 "{d}"'
+
+
+def _nombre(ws, i, j, x, fmt):
+    """Écrit un nombre, ou une cellule vide si la valeur n'existe pas (ex. marge absente de la source)."""
+    if x is None or pd.isna(x):
+        ws.write_blank(i, j, None, fmt)
+    else:
+        ws.write_number(i, j, float(x), fmt)
+
+
 def _pivot_si_couleur(df: pd.DataFrame, g: dict) -> pd.DataFrame:
     if g.get("couleur"):
         return df.pivot_table(index=g["x"], columns=g["couleur"], values=g["y"], aggfunc="sum").reset_index()
@@ -53,7 +69,7 @@ def excel_reponse(question: str, df: pd.DataFrame, g: dict, sql: str, score_qual
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="xlsxwriter") as xw:
         wb = xw.book
-        f_euro = wb.add_format({"num_format": "# ##0 €"})
+        f_euro = wb.add_format({"num_format": _format_monnaie()})
         f_pct = wb.add_format({"num_format": "0.0%"})
         f_titre = wb.add_format({"bold": True, "font_size": 14, "font_color": BLEU})
         f_wrap = wb.add_format({"text_wrap": True, "valign": "top"})
@@ -131,7 +147,7 @@ def excel_commentaire(c) -> bytes:
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="xlsxwriter") as xw:
         wb = xw.book
-        f_euro = wb.add_format({"num_format": "# ##0 €"})
+        f_euro = wb.add_format({"num_format": _format_monnaie()})
         f_pct = wb.add_format({"num_format": "+0.0%;-0.0%;0.0%"})
         f_pct2 = wb.add_format({"num_format": "0.0%"})
         f_h = wb.add_format({"bold": True, "bg_color": BLEU, "font_color": "white", "border": 1})
@@ -141,7 +157,7 @@ def excel_commentaire(c) -> bytes:
         def bloc(nom, df, dim, avec_obj):
             ws = wb.add_worksheet(nom)
             ws.write(0, 0, f"{nom} – {c.faits['periode']['libelle']}", f_titre)
-            heads = [{"region": "Région", "categorie": "Catégorie"}.get(dim, dim), "CA", "CA M-1", "CA N-1", "Var. M-1", "Var. N-1", "Marge", "Taux de marge"]
+            heads = [c.faits.get("axes", {}).get(dim) or {"region": "Région", "categorie": "Catégorie"}.get(dim, dim), "CA", "CA M-1", "CA N-1", "Var. M-1", "Var. N-1", "Marge", "Taux de marge"]
             if avec_obj:
                 heads += ["Objectif", "Atteinte"]
             for j, h in enumerate(heads):
@@ -154,7 +170,7 @@ def excel_commentaire(c) -> bytes:
                 ws.write_number(i, 3, r.ca_n1, f_euro)
                 ws.write_formula(i, 4, f"=IFERROR(B{x}/C{x}-1,\"\")", f_pct, _v(r.ca, r.ca_m1, -1))
                 ws.write_formula(i, 5, f"=IFERROR(B{x}/D{x}-1,\"\")", f_pct, _v(r.ca, r.ca_n1, -1))
-                ws.write_number(i, 6, r.marge, f_euro)
+                _nombre(ws, i, 6, r.marge, f_euro)
                 ws.write_formula(i, 7, f"=IFERROR(G{x}/B{x},\"\")", f_pct2, _v(r.marge, r.ca))
                 if avec_obj:
                     obj = 0 if pd.isna(r.objectif) else r.objectif
@@ -192,7 +208,7 @@ def excel_commentaire(c) -> bytes:
             chart.set_size({"width": 760, "height": 380})
             ws.insert_chart(last + 3, 0, chart)
 
-        bloc("Régions", c.tableau_regions, "region", True)
+        bloc("Régions", c.tableau_regions, "region", bool(c.tableau_regions["objectif"].notna().any()))
         bloc("Catégories", c.tableau_categories, "categorie", False)
         ws = wb.add_worksheet("Commentaire")
         ws.set_column(0, 0, 120, f_wrap)
@@ -275,18 +291,25 @@ def pptx_commentaire(c) -> bytes:
     prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
     gf = c.faits["global"]
     titre = f"Performance commerciale – {c.faits['periode']['libelle']}"
-    sous = (f"CA {gf['ca_fmt']} ({gf['var_n1_fmt']} vs N-1) · Atteinte objectif {gf['atteinte_objectif_fmt']} · "
-            f"Taux de marge {gf['taux_marge_fmt']}")
+    morceaux = [f"CA {gf['ca_fmt']}" + (f" ({gf['var_n1_fmt']} vs N-1)" if gf["var_n1_fmt"] != "n.d." else "")]
+    if gf["atteinte_objectif_fmt"] != "n.d.":
+        morceaux.append(f"Atteinte objectif {gf['atteinte_objectif_fmt']}")
+    if gf["taux_marge_fmt"] != "n.d.":
+        morceaux.append(f"Taux de marge {gf['taux_marge_fmt']}")
+    sous = " · ".join(morceaux)
     s = _slide_titre(prs, titre, sous)
-    reg = c.tableau_regions[["region", "ca", "ca_n1", "objectif"]].rename(
-        columns={"ca": "CA", "ca_n1": "CA N-1", "objectif": "Objectif"})
+    series = {"ca": "CA", "ca_n1": "CA N-1", "objectif": "Objectif"}
+    if c.tableau_regions["objectif"].isna().all():   # source sans objectifs
+        series.pop("objectif")
+    reg = c.tableau_regions[["region", *series]].rename(columns=series)
     long = reg.melt(id_vars="region", var_name="serie", value_name="valeur")
     _ajouter_graphique(s, long, {"type": "barres", "x": "region", "y": "valeur", "couleur": "serie"},
                        Inches(0.5), Inches(1.5), Inches(7.4), Inches(5.6))
     _puces(s, c.texte, Inches(8.2), Inches(1.6), Inches(4.8), Inches(5.6), 13)
 
     s2 = _slide_titre(prs, "Détail par catégorie", c.faits["periode"]["libelle"])
-    cat = c.tableau_categories[["categorie", "ca", "ca_n1"]].rename(columns={"ca": "CA", "ca_n1": "CA N-1"})
+    cat = (c.tableau_categories.nlargest(15, "ca")   # au-delà de 15 catégories, le graphique devient illisible
+           [["categorie", "ca", "ca_n1"]].rename(columns={"ca": "CA", "ca_n1": "CA N-1"}))
     long = cat.melt(id_vars="categorie", var_name="serie", value_name="valeur")
     _ajouter_graphique(s2, long, {"type": "barres", "x": "categorie", "y": "valeur", "couleur": "serie"},
                        Inches(0.5), Inches(1.5), Inches(12.3), Inches(5.6))

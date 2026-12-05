@@ -10,8 +10,14 @@
 
 **Fiabiliser la donnée → l'explorer en langage naturel → la commenter pour la direction.**
 
-Un assistant IA pour Data Analyst, en trois modules reliés à une même base commerciale
-(ventes, clients, groupes Grands Comptes, produits, objectifs) :
+Un assistant IA pour Data Analyst, en trois modules, qui fonctionne sur **deux bases au choix**
+(liste « Source de données » dans la barre latérale) :
+
+- **Base fictive (démo, par défaut)** : ventes B2B, clients, groupes Grands Comptes, produits, objectifs,
+  avec des erreurs glissées volontairement ;
+- **Olist (données réelles)** : près de 100 000 commandes d'une place de marché brésilienne (2017-2018).
+
+Les trois modules :
 
 | Module | Ce qu'il fait | Qui calcule ? |
 |---|---|---|
@@ -60,8 +66,11 @@ Le choix se fait aussi en direct dans la barre latérale de l'application.
 ```
 data-copilot/
 ├── app.py                    # interface Streamlit (3 onglets)
-├── config/dictionnaire.yaml  # tables, colonnes, jointures, KPI officiels, règles métier
+├── config/dictionnaire.yaml  # base fictive : tables, colonnes, jointures, KPI officiels, règles métier
+├── config/olist.yaml         # base Olist : même structure, aucune ligne de code dédiée
 ├── data/generate_data.py     # base SQLite fictive + erreurs volontaires
+├── data/build_olist.py       # construit la base Olist allégée à partir du zip Kaggle
+├── data/olist.db.xz          # base Olist compressée (8,7 Mo), décompressée au premier lancement
 ├── src/
 │   ├── llm.py                # couche multi-LLM (claude / openai / groq / mock)
 │   ├── db.py                 # accès LECTURE SEULE + garde-fous SQL
@@ -86,8 +95,23 @@ data-copilot/
 - Au-delà de 8 tables, l'agent sélectionne d'abord les tables utiles à la question, puis ajoute
   les tables reliées par clé étrangère.
 
-**Brancher vos propres données** : remplacez `data/copilot.db` (ou changez `DB_PATH`) et décrivez vos tables
-dans le dictionnaire. Aucune ligne de code à modifier.
+**Brancher vos propres données** : ajoutez un fichier YAML dans `config/` avec un bloc `source:` (nom affiché,
+chemin de la base, devise) et la description de vos tables. La nouvelle base apparaît dans la liste
+« Source de données ». **Aucune ligne de code à modifier** : c'est exactement ainsi qu'Olist a été ajoutée
+(`config/olist.yaml`).
+
+Ce qu'un dictionnaire peut déclarer, en plus des tables et des KPI :
+
+| Bloc | Rôle |
+|---|---|
+| `source:` | nom affiché, base SQLite (`base`), archive compressée ou script de génération, devise, licence |
+| `table_faits:` | table des transactions (pour repérer les fiches jamais utilisées) |
+| `controles_sql:` | contrôles qualité métier écrits en SQL (ex. « commande livrée sans date de livraison ») |
+| `codir:` | requête qui donne le CA par mois, « région » et « catégorie » pour le commentaire CODIR, objectifs facultatifs |
+| `exemples_questions:` | questions proposées dans l'onglet Copilote KPI |
+
+Si la source n'a ni coût de revient ni objectifs (cas d'Olist), la marge et l'atteinte de l'objectif
+s'affichent « n.d. » et le commentaire n'en parle pas.
 
 ### La boucle d'agent (sans framework)
 
@@ -133,13 +157,44 @@ anti-hallucination et l'ouverture des exports.
 4. `MAX_QUESTIONS_PAR_SESSION` limite le nombre de questions par visiteur, pour protéger votre facture API.
 
 > Si `data/copilot.db` n'existe pas, l'application la génère automatiquement au premier lancement.
+> De même, `data/olist.db` est décompressée à partir de `data/olist.db.xz` la première fois qu'on choisit Olist.
 
 ## Données
 
-Toutes les données sont **fictives**, générées par `data/generate_data.py` : 16 000 lignes de ventes
+### Base fictive (par défaut)
+
+Toutes ces données sont **fictives**, générées par `data/generate_data.py` : 16 000 lignes de ventes
 (janvier 2024 à septembre 2026), 434 clients, 15 groupes, 32 produits et des objectifs mensuels par région.
 Des erreurs ont été introduites volontairement : 14 quasi-doublons, 18 SIRET invalides, des e-mails
 manquants ou mal formés, 25 ventes orphelines, 9 quantités négatives et des rattachements à des groupes inexistants.
+
+### Olist (données réelles)
+
+- **Source** : [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce),
+  publié sur Kaggle par Olist.
+- **Licence** : [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (attribution, usage non
+  commercial, partage dans les mêmes conditions). La base dérivée `data/olist.db.xz` est diffusée sous la même licence.
+- **Contenu** : 99 092 commandes de janvier 2017 à août 2018, 112 279 articles, 103 520 paiements, 98 879 avis,
+  32 787 produits, 3 068 vendeurs. Montants en réais (R$).
+
+Les données ne sont **pas nettoyées** : le module Qualité trouve les anomalies réelles du dataset
+(610 produits sans catégorie, 776 identifiants d'avis en double, 739 commandes sans article,
+8 commandes livrées sans date de livraison, etc.).
+
+**Reconstruire la base** (facultatif, elle est déjà dans le dépôt) :
+
+1. Téléchargez le zip sur la page Kaggle ci-dessus (bouton *Download*, compte gratuit).
+2. Lancez :
+
+```bash
+python data/build_olist.py chemin/vers/archive.zip
+```
+
+Le script produit `data/olist.db` et sa version compressée `data/olist.db.xz`. Pour rester léger
+(GitHub, Streamlit Cloud), il garde les mois complets de janvier 2017 à août 2018, remplace les identifiants
+de 32 caractères par des numéros (attribués dans un ordre fixe, donc le résultat est toujours le même),
+réduit les dates au jour sauf l'heure d'achat, et laisse de côté la géolocalisation et le texte des avis.
+Il ajoute la traduction anglaise des catégories et la macro-région (IBGE) des clients et des vendeurs.
 
 ---
 

@@ -2,6 +2,7 @@
 
 Les contrôles sont DÉTERMINISTES (Python) et pilotés par le dictionnaire :
 ajoutez `obligatoire`, `format`, `min`, `cles_etrangeres`... et le contrôle existe.
+Des contrôles métier plus fins peuvent s'écrire en SQL dans le dictionnaire (`controles_sql:`).
 Le LLM n'intervient qu'à la fin, pour expliquer et prioriser.
 """
 from __future__ import annotations
@@ -178,9 +179,24 @@ def controles_croises(data: dict[str, pd.DataFrame]) -> list[Controle]:
                             f"Rattacher à un(e) {tt} existant(e) ou créer la fiche manquante."))
         # référentiel jamais utilisé (ex : produits jamais vendus, clients sans vente)
         inutilise = ~data[tt][tc].isin(s)
-        if t == "ventes":
+        if t == catalog.table_faits():
             out.append(Controle(tt, f"{tt} sans aucune vente", "mineur", len(data[tt]), int(inutilise.sum()),
                                 data[tt][inutilise].head(20), "Vérifier si la fiche est active ou à archiver."))
+    return out
+
+
+def controles_sql(data: dict[str, pd.DataFrame]) -> list[Controle]:
+    """Contrôles métier écrits en SQL dans le dictionnaire (`controles_sql:`) : la requête renvoie les anomalies."""
+    out = []
+    for c in catalog.load().get("controles_sql") or []:
+        t = c["table"]
+        try:
+            ko = db.run_select(c["sql"], 1_000_000)
+        except Exception as e:  # requête mal écrite dans le YAML : on le signale sans bloquer le rapport
+            out.append(Controle(t, c["controle"], "mineur", 1, 1, correction=f"Requête du contrôle en erreur : {e}"))
+            continue
+        out.append(Controle(t, c["controle"], c.get("gravite", "majeur"), len(data.get(t, ko)), len(ko),
+                            ko.head(20), c.get("correction", "")))
     return out
 
 
@@ -191,6 +207,7 @@ def analyser(llm: BaseLLM | None = None) -> RapportQualite:
         if t in data:
             controles += controles_table(t, spec, data[t])
     controles += controles_croises(data)
+    controles += controles_sql(data)
 
     def score(cs):
         poids = sum(POIDS[c.gravite] for c in cs)

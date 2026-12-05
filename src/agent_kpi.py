@@ -34,7 +34,8 @@ RÈGLES :
 - SQLite uniquement (strftime / substr pour les dates, pas de DATE_TRUNC). Une seule requête SELECT.
 - Utilise les définitions de KPI officielles et les règles métier ci-dessus.
 - Donne des alias clairs aux colonnes calculées (ca, marge, taux_marge...). Arrondis avec ROUND.
-- La dernière date disponible s'obtient avec MAX(date_vente) ; "ce mois-ci" = dernier mois disponible.
+- La dernière date disponible s'obtient avec MAX() sur la date des transactions (voir règles métier) ;
+  "ce mois-ci" = dernier mois disponible.
 - Dans "reponse", ne cite QUE des chiffres présents dans le résultat SQL ou dans FAITS_CALCULES,
   recopiés tels qu'ils y sont écrits. Si la question est ambiguë, précise l'hypothèse retenue.
   Si la question n'est pas répondable avec la base, dis-le.
