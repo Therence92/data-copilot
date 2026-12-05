@@ -34,7 +34,8 @@ RÈGLES :
 - SQLite uniquement (strftime / substr pour les dates, pas de DATE_TRUNC). Une seule requête SELECT.
 - Utilise les définitions de KPI officielles et les règles métier ci-dessus.
 - Donne des alias clairs aux colonnes calculées (ca, marge, taux_marge...). Arrondis avec ROUND.
-- La dernière date disponible s'obtient avec MAX(date_vente) ; "ce mois-ci" = dernier mois disponible.
+- La dernière date disponible s'obtient avec MAX() sur la date des transactions (voir règles métier) ;
+  "ce mois-ci" = dernier mois disponible.
 - "Les N derniers mois" = N mois calendaires COMPLETS finissant au dernier mois disponible, jamais une fenêtre
   au jour près (date(..., '-12 months') coupe le premier mois). Utilise la règle métier correspondante.
 - Dans "reponse", ne cite QUE des chiffres présents dans le résultat SQL ou dans FAITS_CALCULES,
@@ -180,11 +181,14 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
 
 
 def _bornes_donnees() -> tuple[str | None, str | None]:
-    """Première et dernière date de vente (pour repérer un mois de bord incomplet)."""
+    """Première et dernière date des transactions (pour repérer un mois de bord incomplet).
+
+    La colonne de date vient du dictionnaire (`date_transactions: table.colonne`)."""
     try:
-        b = db.run_select("SELECT MIN(date_vente) AS d1, MAX(date_vente) AS d2 FROM ventes")
+        table, col = catalog.date_transactions().split(".")
+        b = db.run_select(f"SELECT MIN({col}) AS d1, MAX({col}) AS d2 FROM {table}")
         return str(b.d1.iloc[0])[:10], str(b.d2.iloc[0])[:10]
-    except Exception:  # base sans table ventes : pas de contrôle de bornes
+    except Exception:  # colonne absente ou mal déclarée : pas de contrôle de bornes
         return None, None
 
 

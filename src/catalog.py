@@ -8,14 +8,33 @@ import yaml
 from . import config, db
 
 
-@lru_cache
 def load() -> dict:
-    with open(config.DICTIONNAIRE_PATH, encoding="utf-8") as f:
+    """Dictionnaire de la source active (voir config.activer_source)."""
+    return _load(str(config.dictionnaire_path()))
+
+
+@lru_cache
+def _load(chemin: str) -> dict:
+    with open(chemin, encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 
 def tables() -> dict:
     return load()["tables"]
+
+
+def table_faits() -> str:
+    """Table des transactions (sert à repérer les fiches de référentiel jamais utilisées)."""
+    return load().get("table_faits", "ventes")
+
+
+def date_transactions() -> str:
+    """Colonne de date des transactions, au format table.colonne."""
+    return load().get("date_transactions", "ventes.date_vente")
+
+
+def devise() -> str:
+    return (load().get("source") or {}).get("devise", "€")
 
 
 def foreign_keys() -> list[tuple[str, str, str, str]]:

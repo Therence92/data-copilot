@@ -6,3 +6,5 @@ exports/*
 !exports/.gitkeep
 benchmark/resultats_*.csv
 .streamlit/secrets.toml
+data/olist.db
+data/*.tmp

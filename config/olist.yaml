@@ -1,0 +1,216 @@
+# Dictionnaire de données de la source « Olist » (données réelles, e-commerce brésilien).
+# Tout ce que l'application sait de cette base est ici : aucune ligne de code ne lui est propre.
+# Base construite par : python data/build_olist.py archive.zip  (voir README).
+
+source:
+  libelle: "Olist – e-commerce Brésil (données réelles)"
+  ordre: 2
+  base: data/olist.db
+  archive: data/olist.db.xz          # version compressée versionnée dans Git, décompressée au 1er lancement
+  devise: "R$"
+  description: >-
+    Près de 100 000 commandes passées entre janvier 2017 et août 2018 sur la place de marché brésilienne
+    Olist (articles, paiements, avis clients, vendeurs). Montants en réais (R$).
+  licence: "CC BY-NC-SA 4.0"
+  credit: "Brazilian E-Commerce Public Dataset by Olist"
+  url: "https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce"
+
+# Table des transactions : sert à repérer les fiches jamais utilisées (ex. commandes sans article).
+table_faits: order_items
+date_transactions: orders.order_purchase_timestamp   # sert à repérer un mois incomplet en début ou fin de données
+
+tables:
+  orders:
+    description: "Une ligne par commande, avec son statut et ses dates (achat, validation, expédition, livraison)."
+    cle_primaire: order_id
+    colonnes:
+      order_id:                      { type: entier, description: "Identifiant de la commande", obligatoire: true }
+      customer_id:                   { type: entier, description: "Client de la commande (propre à chaque commande, voir customers)", obligatoire: true }
+      order_status:                  { type: texte, description: "Statut de la commande", obligatoire: true,
+                                       valeurs: [delivered, shipped, invoiced, processing, approved, created, canceled, unavailable] }
+      order_purchase_timestamp:      { type: date, description: "Date et heure d'achat (AAAA-MM-JJ HH:MM:SS)", obligatoire: true, pas_dans_le_futur: true }
+      order_approved_at:             { type: date, description: "Date de validation du paiement", pas_dans_le_futur: true }
+      order_delivered_carrier_date:  { type: date, description: "Date de remise au transporteur", pas_dans_le_futur: true }
+      order_delivered_customer_date: { type: date, description: "Date de livraison au client", pas_dans_le_futur: true }
+      order_estimated_delivery_date: { type: date, description: "Date de livraison promise au client", obligatoire: true }
+    cles_etrangeres:
+      customer_id: customers.customer_id
+
+  order_items:
+    description: "Une ligne par article commandé (une commande peut contenir plusieurs articles). Montants en R$."
+    cle_primaire: [order_id, order_item_id]
+    colonnes:
+      order_id:            { type: entier, description: "Commande", obligatoire: true }
+      order_item_id:       { type: entier, description: "Numéro de l'article dans la commande (1, 2, 3...)", obligatoire: true, min: 1 }
+      product_id:          { type: entier, description: "Produit vendu", obligatoire: true }
+      seller_id:           { type: entier, description: "Vendeur de l'article", obligatoire: true }
+      shipping_limit_date: { type: date, description: "Date limite d'expédition par le vendeur" }
+      price:               { type: decimal, description: "Prix de l'article en R$ (hors frais de port)", obligatoire: true, min: 0.01 }
+      freight_value:       { type: decimal, description: "Frais de port de l'article en R$", obligatoire: true, min: 0 }
+    cles_etrangeres:
+      order_id: orders.order_id
+      product_id: products.product_id
+      seller_id: sellers.seller_id
+
+  order_payments:
+    description: "Paiements des commandes (une commande peut être réglée en plusieurs paiements)."
+    cle_primaire: [order_id, payment_sequential]
+    colonnes:
+      order_id:             { type: entier, description: "Commande", obligatoire: true }
+      payment_sequential:   { type: entier, description: "Numéro du paiement dans la commande", obligatoire: true }
+      payment_type:         { type: texte, description: "Moyen de paiement", obligatoire: true,
+                              valeurs: [credit_card, boleto, voucher, debit_card] }
+      payment_installments: { type: entier, description: "Nombre de mensualités", obligatoire: true, min: 1 }
+      payment_value:        { type: decimal, description: "Montant payé en R$ (articles + frais de port)", obligatoire: true, min: 0.01 }
+    cles_etrangeres:
+      order_id: orders.order_id
+
+  order_reviews:
+    description: "Avis laissés par les clients après livraison (note de 1 à 5)."
+    cle_primaire: review_id
+    colonnes:
+      review_id:               { type: entier, description: "Identifiant de l'avis", obligatoire: true }
+      order_id:                { type: entier, description: "Commande évaluée", obligatoire: true }
+      review_score:            { type: entier, description: "Note de satisfaction de 1 (mauvais) à 5 (excellent)", obligatoire: true, min: 1, max: 5 }
+      review_creation_date:    { type: date, description: "Date d'envoi du questionnaire", pas_dans_le_futur: true }
+      review_answer_timestamp: { type: date, description: "Date de réponse du client", pas_dans_le_futur: true }
+    cles_etrangeres:
+      order_id: orders.order_id
+
+  customers:
+    description: "Clients. customer_id est créé à chaque commande ; la personne réelle est customer_unique_id."
+    cle_primaire: customer_id
+    colonnes:
+      customer_id:              { type: entier, description: "Identifiant client lié à une commande", obligatoire: true }
+      customer_unique_id:       { type: entier, description: "Identifiant de la personne (à utiliser pour compter les clients)", obligatoire: true }
+      customer_zip_code_prefix: { type: texte, description: "5 premiers chiffres du code postal", obligatoire: true }
+      customer_city:            { type: texte, description: "Ville du client (minuscules, sans accents)", obligatoire: true }
+      customer_state:           { type: texte, description: "État brésilien du client (sigle : SP, RJ, MG...)", obligatoire: true }
+      customer_region:          { type: texte, description: "Macro-région du client (IBGE)", obligatoire: true,
+                                  valeurs: [Sudeste, Sul, Nordeste, Centro-Oeste, Norte] }
+
+  products:
+    description: "Catalogue des produits vendus."
+    cle_primaire: product_id
+    colonnes:
+      product_id:                    { type: entier, description: "Identifiant produit", obligatoire: true }
+      product_category_name:         { type: texte, description: "Catégorie en portugais", obligatoire: true }
+      product_category_name_english: { type: texte, description: "Catégorie en anglais (à privilégier dans les réponses)" }
+      product_photos_qty:            { type: entier, description: "Nombre de photos sur la fiche produit", min: 1 }
+      product_weight_g:              { type: decimal, description: "Poids en grammes", min: 1 }
+      product_length_cm:             { type: decimal, description: "Longueur en cm", min: 1 }
+      product_height_cm:             { type: decimal, description: "Hauteur en cm", min: 1 }
+      product_width_cm:              { type: decimal, description: "Largeur en cm", min: 1 }
+
+  sellers:
+    description: "Vendeurs indépendants qui vendent sur la place de marché Olist."
+    cle_primaire: seller_id
+    colonnes:
+      seller_id:              { type: entier, description: "Identifiant vendeur", obligatoire: true }
+      seller_zip_code_prefix: { type: texte, description: "5 premiers chiffres du code postal", obligatoire: true }
+      seller_city:            { type: texte, description: "Ville du vendeur", obligatoire: true }
+      seller_state:           { type: texte, description: "État brésilien du vendeur (sigle)", obligatoire: true }
+      seller_region:          { type: texte, description: "Macro-région du vendeur (IBGE)", obligatoire: true,
+                                valeurs: [Sudeste, Sul, Nordeste, Centro-Oeste, Norte] }
+
+# Contrôles métier propres à cette base : chaque requête renvoie les lignes en anomalie.
+controles_sql:
+  - table: orders
+    controle: "Commande livrée sans date de livraison"
+    gravite: majeur
+    sql: "SELECT * FROM orders WHERE order_status = 'delivered' AND order_delivered_customer_date IS NULL"
+    correction: "Récupérer la date de livraison auprès du transporteur."
+  - table: orders
+    controle: "Livraison enregistrée avant la remise au transporteur"
+    gravite: mineur
+    sql: "SELECT * FROM orders WHERE order_delivered_customer_date < order_delivered_carrier_date"
+    correction: "Vérifier les dates saisies par le transporteur."
+  - table: products
+    controle: "Catégorie sans traduction anglaise"
+    gravite: mineur
+    sql: "SELECT * FROM products WHERE product_category_name IS NOT NULL AND product_category_name_english IS NULL"
+    correction: "Compléter la table de traduction des catégories."
+
+# Couche sémantique : chaque KPI n'est défini qu'une seule fois.
+kpi:
+  ca:
+    libelle: "Chiffre d'affaires produits (R$, hors frais de port)"
+    sql: "SUM(order_items.price)"
+    format: devise
+  frais_port:
+    libelle: "Frais de port facturés (R$)"
+    sql: "SUM(order_items.freight_value)"
+    format: devise
+  nb_commandes:
+    libelle: "Nombre de commandes"
+    sql: "COUNT(DISTINCT orders.order_id)"
+    format: entier
+  panier_moyen:
+    libelle: "Panier moyen par commande (R$, hors frais de port)"
+    sql: "SUM(order_items.price) * 1.0 / NULLIF(COUNT(DISTINCT orders.order_id), 0)"
+    format: devise
+  nb_clients:
+    libelle: "Clients distincts"
+    sql: "COUNT(DISTINCT customers.customer_unique_id)"
+    format: entier
+  note_moyenne:
+    libelle: "Note de satisfaction moyenne (sur 5)"
+    sql: "AVG(order_reviews.review_score)"
+    format: decimal
+  delai_livraison_jours:
+    libelle: "Délai moyen de livraison (jours)"
+    sql: "AVG(julianday(orders.order_delivered_customer_date) - julianday(substr(orders.order_purchase_timestamp, 1, 10)))"
+    format: decimal
+  taux_retard:
+    libelle: "Taux de commandes livrées en retard"
+    sql: "AVG(CASE WHEN orders.order_delivered_customer_date > orders.order_estimated_delivery_date THEN 1.0 ELSE 0 END), sur les commandes livrées (order_delivered_customer_date IS NOT NULL)"
+    format: pourcent
+
+regles_metier:
+  - "Montants en réais brésiliens (R$). Le CA par défaut est SUM(order_items.price), hors frais de port."
+  - "Exclure des KPI de vente les commandes annulées ou indisponibles : orders.order_status NOT IN ('canceled', 'unavailable')."
+  - "La date de référence d'une commande est orders.order_purchase_timestamp ; le mois s'obtient avec substr(order_purchase_timestamp, 1, 7)."
+  - "Données de janvier 2017 à août 2018. « Le mois dernier » / « ce mois-ci » = le dernier mois disponible : substr(orders.order_purchase_timestamp, 1, 7) = (SELECT MAX(substr(order_purchase_timestamp, 1, 7)) FROM orders)."
+  - "« Les N derniers mois » = les N mois calendaires COMPLETS qui se terminent au dernier mois disponible (jamais une fenêtre glissante au jour près). Filtre : substr(orders.order_purchase_timestamp, 1, 7) >= strftime('%Y-%m', (SELECT MAX(order_purchase_timestamp) FROM orders), 'start of month', '-(N-1) months'), ex. N = 12 → '-11 months'."
+  - "Une commande peut avoir plusieurs articles et plusieurs paiements : compter les commandes avec COUNT(DISTINCT orders.order_id), et ne jamais joindre order_items et order_payments dans la même agrégation (double comptage) : agréger chaque table séparément puis joindre."
+  - "Pour compter des clients, utiliser customers.customer_unique_id (customer_id change à chaque commande)."
+  - "Régions : customers.customer_region (macro-région IBGE) ou customers.customer_state (État). Catégories : products.product_category_name_english."
+
+# Paramètres du commentaire CODIR : quoi agréger par mois, par « région » et par « catégorie ».
+codir:
+  libelle_region: "Macro-région du client"
+  libelle_categorie: "Catégorie de produit"
+  sql_base: >-
+    SELECT substr(o.order_purchase_timestamp, 1, 7) AS mois, c.customer_region AS region,
+           COALESCE(p.product_category_name_english, p.product_category_name, 'non renseignée') AS categorie,
+           SUM(i.price) AS ca, COUNT(*) AS nb_lignes
+    FROM order_items i
+    JOIN orders o ON o.order_id = i.order_id
+    JOIN customers c ON c.customer_id = o.customer_id
+    JOIN products p ON p.product_id = i.product_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+    GROUP BY 1, 2, 3
+  # pas de table d'objectifs ni de coût de revient dans Olist : atteinte et marge affichées « n.d. »
+
+# Questions proposées dans l'onglet Copilote KPI
+exemples_questions:
+  - "Quel est le CA et le nombre de commandes par macro-région en 2018 ?"
+  - "Évolution mensuelle du CA et du panier moyen"
+  - "Top 10 des catégories de produits par CA en 2018"
+  - "Taux de livraison en retard et note moyenne par État client"
+question_exemple: "Ex. : les retards de livraison font-ils baisser la note des clients ?"
+
+# Réponse scriptée du mode « mock » (démo sans clé API)
+demo_mock:
+  requete: >-
+    SELECT c.customer_region AS region, ROUND(SUM(i.price), 2) AS ca
+    FROM order_items i JOIN orders o ON o.order_id = i.order_id
+    JOIN customers c ON c.customer_id = o.customer_id
+    WHERE o.order_status NOT IN ('canceled', 'unavailable')
+    GROUP BY c.customer_region ORDER BY ca DESC
+  reponse: "Réponse de démonstration (mode mock) : voici le CA par macro-région, hors commandes annulées."
+  graphique: { type: barres, x: region, y: ca }
+  plan_qualite: >-
+    1. Compléter la catégorie des produits sans catégorie : leur CA échappe aux analyses par catégorie.
+    2. Vérifier les commandes livrées sans date de livraison.
+    (Texte de démonstration, mode mock.)

@@ -106,22 +106,24 @@ class MockLLM(BaseLLM):
     name = "mock"
 
     def _complete(self, system, messages):
+        from . import catalog  # import local : catalog dépend de la source active
+        demo = catalog.load().get("demo_mock") or {}
         last = messages[-1]["content"]
         if "TACHE: SELECTION_TABLES" in system:
-            return json.dumps({"tables": ["ventes", "clients", "produits"]})
+            return json.dumps({"tables": demo.get("tables", ["ventes", "clients", "produits"])})
         if "TACHE: COPILOTE_KPI" in system:
             if "RESULTAT_SQL" in last or "ERREUR_SQL" in last:
                 return json.dumps({
                     "action": "final",
-                    "reponse": "Réponse de démonstration (mode mock) : voici le CA par région, "
-                               "hors ventes en anomalie.",
-                    "graphique": {"type": "barres", "x": "region", "y": "ca"},
+                    "reponse": demo.get("reponse", "Réponse de démonstration (mode mock) : voici le CA par région, "
+                                                   "hors ventes en anomalie."),
+                    "graphique": demo.get("graphique", {"type": "barres", "x": "region", "y": "ca"}),
                 })
             return json.dumps({
                 "action": "sql",
-                "requete": "SELECT c.region, ROUND(SUM(v.ca), 2) AS ca FROM ventes v "
-                           "JOIN clients c ON c.client_id = v.client_id WHERE v.quantite > 0 "
-                           "GROUP BY c.region ORDER BY ca DESC",
+                "requete": demo.get("requete", "SELECT c.region, ROUND(SUM(v.ca), 2) AS ca FROM ventes v "
+                                               "JOIN clients c ON c.client_id = v.client_id WHERE v.quantite > 0 "
+                                               "GROUP BY c.region ORDER BY ca DESC"),
             })
         if "TACHE: COMMENTAIRE" in system:
             faits = json.loads(re.search(r"FAITS:\s*(\{.*\})", last, re.S).group(1))
@@ -130,9 +132,10 @@ class MockLLM(BaseLLM):
                     f"{faits['global']['var_m1_fmt']} sur un mois.\n"
                     "- Commentaire de démonstration (mode mock) : branchez un vrai LLM pour l'analyse.")
         if "TACHE: QUALITE" in system:
-            return ("1. Corriger d'abord les ventes rattachées à des clients inconnus : elles faussent le CA par région.\n"
-                    "2. Fusionner les quasi-doublons clients.\n"
-                    "(Texte de démonstration, mode mock.)")
+            return demo.get("plan_qualite", "1. Corriger d'abord les ventes rattachées à des clients inconnus : "
+                                            "elles faussent le CA par région.\n"
+                                            "2. Fusionner les quasi-doublons clients.\n"
+                                            "(Texte de démonstration, mode mock.)")
         return "OK"
 
 
