@@ -79,43 +79,6 @@ tables:
     jointures_conseillees:
       - "objectifs.region = clients.region ET objectifs.mois = substr(ventes.date_vente, 1, 7)"
 
-# Couche sémantique : chaque KPI n'est défini qu'une seule fois.
-kpi:
-  ca:
-    libelle: "Chiffre d'affaires HT"
-    sql: "SUM(ventes.ca)"
-    format: euro
-  marge:
-    libelle: "Marge brute"
-    sql: "SUM(ventes.ca - ventes.cout)"
-    format: euro
-  taux_marge:
-    libelle: "Taux de marge"
-    sql: "SUM(ventes.ca - ventes.cout) * 1.0 / NULLIF(SUM(ventes.ca), 0)"
-    format: pourcent
-  nb_commandes:
-    libelle: "Nombre de lignes de commande"
-    sql: "COUNT(ventes.vente_id)"
-    format: entier
-  panier_moyen:
-    libelle: "Panier moyen par ligne"
-    sql: "SUM(ventes.ca) * 1.0 / NULLIF(COUNT(ventes.vente_id), 0)"
-    format: euro
-  nb_clients_actifs:
-    libelle: "Clients actifs"
-    sql: "COUNT(DISTINCT ventes.client_id)"
-    format: entier
-  taux_atteinte:
-    libelle: "Taux d'atteinte de l'objectif"
-    sql: "CA réalisé / objectif_ca, à calculer sur le même mois et la même région (agréger séparément puis joindre)"
-    format: pourcent
-
-regles_metier:
-  - "Les ventes avec une quantité négative sont des anomalies : les exclure des KPI (WHERE ventes.quantite > 0)."
-  - "Les régions sont portées par la table clients, pas par la table ventes."
-  - "La dernière date disponible s'obtient avec MAX(ventes.date_vente)."
-  - "Un client 'Grand Compte' est un client dont groupe_id renvoie à un groupe de segment 'Grand Compte'."
-
 # Période couverte par les données : rappelée au LLM pour qu'il n'invente pas un « pas de données ».
 periode_sql: "SELECT MIN(date_vente), MAX(date_vente) FROM ventes"
 
@@ -155,6 +118,43 @@ exemples_sql:
       SELECT ROUND(SUM(v.ca - v.cout) * 1.0 / NULLIF(SUM(v.ca), 0), 4) AS taux_marge
       FROM ventes v JOIN clients c ON c.client_id = v.client_id
       WHERE v.quantite > 0 AND c.groupe_id IS NULL AND v.date_vente LIKE '2025-%'
+
+# Couche sémantique : chaque KPI n'est défini qu'une seule fois.
+kpi:
+  ca:
+    libelle: "Chiffre d'affaires HT"
+    sql: "SUM(ventes.ca)"
+    format: euro
+  marge:
+    libelle: "Marge brute"
+    sql: "SUM(ventes.ca - ventes.cout)"
+    format: euro
+  taux_marge:
+    libelle: "Taux de marge"
+    sql: "SUM(ventes.ca - ventes.cout) * 1.0 / NULLIF(SUM(ventes.ca), 0)"
+    format: pourcent
+  nb_commandes:
+    libelle: "Nombre de lignes de commande"
+    sql: "COUNT(ventes.vente_id)"
+    format: entier
+  panier_moyen:
+    libelle: "Panier moyen par ligne"
+    sql: "SUM(ventes.ca) * 1.0 / NULLIF(COUNT(ventes.vente_id), 0)"
+    format: euro
+  nb_clients_actifs:
+    libelle: "Clients actifs"
+    sql: "COUNT(DISTINCT ventes.client_id)"
+    format: entier
+  taux_atteinte:
+    libelle: "Taux d'atteinte de l'objectif"
+    sql: "CA réalisé / objectif_ca, à calculer sur le même mois et la même région (agréger séparément puis joindre)"
+    format: pourcent
+
+regles_metier:
+  - "Les ventes avec une quantité négative sont des anomalies : les exclure des KPI (WHERE ventes.quantite > 0)."
+  - "Les régions sont portées par la table clients, pas par la table ventes."
+  - "La dernière date disponible s'obtient avec MAX(ventes.date_vente)."
+  - "Un client 'Grand Compte' est un client dont groupe_id renvoie à un groupe de segment 'Grand Compte'."
 
 # Questions proposées dans l'onglet Copilote KPI
 exemples_questions:
