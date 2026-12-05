@@ -1,0 +1,103 @@
+# Dictionnaire de données : la "carte" que lisent les agents.
+# Ajoutez une table ici et les trois modules la prennent en compte automatiquement.
+
+tables:
+  ventes:
+    description: "Une ligne par ligne de commande. Montants en euros HT."
+    cle_primaire: vente_id
+    colonnes:
+      vente_id:   { type: texte, description: "Identifiant de la ligne de vente", obligatoire: true }
+      date_vente: { type: date, description: "Date de la vente (AAAA-MM-JJ)", obligatoire: true, pas_dans_le_futur: true }
+      client_id:  { type: texte, description: "Client acheteur", obligatoire: true }
+      produit_id: { type: texte, description: "Produit vendu", obligatoire: true }
+      quantite:   { type: entier, description: "Quantité vendue", obligatoire: true, min: 0 }
+      remise:     { type: decimal, description: "Taux de remise (0.10 = 10 %)", min: 0, max: 0.5 }
+      ca:         { type: decimal, description: "Chiffre d'affaires HT après remise", obligatoire: true }
+      cout:       { type: decimal, description: "Coût de revient de la ligne", obligatoire: true }
+    cles_etrangeres:
+      client_id: clients.client_id
+      produit_id: produits.produit_id
+
+  clients:
+    description: "Référentiel clients issu du CRM."
+    cle_primaire: client_id
+    doublons_flous: [raison_sociale, ville]   # détection de quasi-doublons
+    colonnes:
+      client_id:      { type: texte, description: "Identifiant client", obligatoire: true }
+      raison_sociale: { type: texte, description: "Nom de l'entreprise cliente", obligatoire: true }
+      siret:          { type: texte, description: "SIRET (14 chiffres, clé de Luhn)", obligatoire: true, format: siret }
+      ville:          { type: texte, description: "Ville du client", obligatoire: true }
+      region:         { type: texte, description: "Région commerciale", obligatoire: true,
+                        valeurs: ["Île-de-France", "Ouest", "Sud-Est", "Sud-Ouest", "Nord-Est"] }
+      groupe_id:      { type: texte, description: "Groupe Grand Compte de rattachement (vide si client indépendant)" }
+      commercial:     { type: texte, description: "Commercial en charge du client", obligatoire: true }
+      email:          { type: texte, description: "E-mail de contact", obligatoire: true, format: email }
+      date_creation:  { type: date, description: "Date de création de la fiche", pas_dans_le_futur: true }
+    cles_etrangeres:
+      groupe_id: groupes.groupe_id
+
+  groupes:
+    description: "Groupes Grands Comptes (hiérarchie de comptes)."
+    cle_primaire: groupe_id
+    colonnes:
+      groupe_id:      { type: texte, description: "Identifiant du groupe", obligatoire: true }
+      nom_groupe:     { type: texte, description: "Nom du groupe", obligatoire: true }
+      segment:        { type: texte, description: "Grand Compte ou ETI", obligatoire: true }
+      responsable_gc: { type: texte, description: "Responsable Grands Comptes", obligatoire: true }
+
+  produits:
+    description: "Catalogue produits et services."
+    cle_primaire: produit_id
+    colonnes:
+      produit_id:    { type: texte, description: "Identifiant produit", obligatoire: true }
+      nom_produit:   { type: texte, description: "Libellé du produit", obligatoire: true }
+      categorie:     { type: texte, description: "Fontaines, Adoucisseurs, Consommables ou Services", obligatoire: true }
+      gamme:         { type: texte, description: "Standard ou Premium", obligatoire: true }
+      prix_unitaire: { type: decimal, description: "Prix catalogue HT", obligatoire: true, min: 0 }
+      cout_unitaire: { type: decimal, description: "Coût unitaire", obligatoire: true, min: 0 }
+
+  objectifs:
+    description: "Objectifs de CA mensuels par région."
+    cle_primaire: [mois, region]
+    colonnes:
+      mois:        { type: texte, description: "Mois au format AAAA-MM", obligatoire: true }
+      region:      { type: texte, description: "Région commerciale (même valeurs que clients.region)", obligatoire: true }
+      objectif_ca: { type: decimal, description: "Objectif de CA HT du mois", obligatoire: true, min: 0 }
+    jointures_conseillees:
+      - "objectifs.region = clients.region ET objectifs.mois = substr(ventes.date_vente, 1, 7)"
+
+# Couche sémantique : chaque KPI n'est défini qu'une seule fois.
+kpi:
+  ca:
+    libelle: "Chiffre d'affaires HT"
+    sql: "SUM(ventes.ca)"
+    format: euro
+  marge:
+    libelle: "Marge brute"
+    sql: "SUM(ventes.ca - ventes.cout)"
+    format: euro
+  taux_marge:
+    libelle: "Taux de marge"
+    sql: "SUM(ventes.ca - ventes.cout) * 1.0 / NULLIF(SUM(ventes.ca), 0)"
+    format: pourcent
+  nb_commandes:
+    libelle: "Nombre de lignes de commande"
+    sql: "COUNT(ventes.vente_id)"
+    format: entier
+  panier_moyen:
+    libelle: "Panier moyen par ligne"
+    sql: "SUM(ventes.ca) * 1.0 / NULLIF(COUNT(ventes.vente_id), 0)"
+    format: euro
+  nb_clients_actifs:
+    libelle: "Clients actifs"
+    sql: "COUNT(DISTINCT ventes.client_id)"
+    format: entier
+  taux_atteinte:
+    libelle: "Taux d'atteinte de l'objectif"
+    sql: "CA réalisé / objectif_ca, à calculer sur le même mois et la même région (agréger séparément puis joindre)"
+    format: pourcent
+
+regles_metier:
+  - "Les ventes avec une quantité négative sont des anomalies : les exclure des KPI (WHERE ventes.quantite > 0)."
+  - "Les régions sont portées par la table clients, pas par la table ventes."
+  - "Un client 'Grand Compte' est un client dont groupe_id renvoie à un groupe de segment 'Grand Compte'."

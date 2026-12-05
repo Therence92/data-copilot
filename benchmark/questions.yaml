@@ -1,0 +1,66 @@
+# Jeu de test : 20 questions métier + requête de référence écrite à la main.
+# Le banc de test compare le résultat de l'agent au résultat de référence.
+
+- id: q01
+  question: "Quel est le chiffre d'affaires total en 2025 ?"
+  sql: "SELECT ROUND(SUM(ca), 2) FROM ventes WHERE quantite > 0 AND date_vente LIKE '2025%'"
+- id: q02
+  question: "Quel est le CA par région en 2025 ?"
+  sql: "SELECT c.region, ROUND(SUM(v.ca), 2) FROM ventes v JOIN clients c ON c.client_id = v.client_id WHERE v.quantite > 0 AND v.date_vente LIKE '2025%' GROUP BY c.region"
+- id: q03
+  question: "Quel est le taux de marge par catégorie de produit sur toute la période ?"
+  sql: "SELECT p.categorie, ROUND(SUM(v.ca - v.cout) * 1.0 / SUM(v.ca), 4) FROM ventes v JOIN produits p ON p.produit_id = v.produit_id WHERE v.quantite > 0 GROUP BY p.categorie"
+- id: q04
+  question: "Combien de clients différents ont acheté en 2026 ?"
+  sql: "SELECT COUNT(DISTINCT client_id) FROM ventes WHERE quantite > 0 AND date_vente LIKE '2026%'"
+- id: q05
+  question: "Donne le CA mensuel de l'année 2025."
+  sql: "SELECT substr(date_vente, 1, 7), ROUND(SUM(ca), 2) FROM ventes WHERE quantite > 0 AND date_vente LIKE '2025%' GROUP BY 1"
+- id: q06
+  question: "Quels sont les 5 produits qui génèrent le plus de CA en 2025 ?"
+  sql: "SELECT p.nom_produit, ROUND(SUM(v.ca), 2) AS ca FROM ventes v JOIN produits p ON p.produit_id = v.produit_id WHERE v.quantite > 0 AND v.date_vente LIKE '2025%' GROUP BY p.nom_produit ORDER BY ca DESC LIMIT 5"
+- id: q07
+  question: "Quel est le CA par commercial en 2026 ?"
+  sql: "SELECT c.commercial, ROUND(SUM(v.ca), 2) FROM ventes v JOIN clients c ON c.client_id = v.client_id WHERE v.quantite > 0 AND v.date_vente LIKE '2026%' GROUP BY c.commercial"
+- id: q08
+  question: "Quel est le CA réalisé avec les clients rattachés à un groupe de segment Grand Compte en 2025 ?"
+  sql: "SELECT ROUND(SUM(v.ca), 2) FROM ventes v JOIN clients c ON c.client_id = v.client_id JOIN groupes g ON g.groupe_id = c.groupe_id WHERE v.quantite > 0 AND g.segment = 'Grand Compte' AND v.date_vente LIKE '2025%'"
+- id: q09
+  question: "Quel est le CA par groupe (nom du groupe) en 2025 ?"
+  sql: "SELECT g.nom_groupe, ROUND(SUM(v.ca), 2) FROM ventes v JOIN clients c ON c.client_id = v.client_id JOIN groupes g ON g.groupe_id = c.groupe_id WHERE v.quantite > 0 AND v.date_vente LIKE '2025%' GROUP BY g.nom_groupe"
+- id: q10
+  question: "Quel est le taux d'atteinte de l'objectif par région en septembre 2026 ?"
+  sql: >
+    WITH r AS (SELECT c.region, SUM(v.ca) AS ca FROM ventes v JOIN clients c ON c.client_id = v.client_id
+               WHERE v.quantite > 0 AND substr(v.date_vente, 1, 7) = '2026-09' GROUP BY c.region)
+    SELECT r.region, ROUND(r.ca / o.objectif_ca, 4) FROM r JOIN objectifs o ON o.region = r.region AND o.mois = '2026-09'
+- id: q11
+  question: "Quel est le panier moyen par ligne de commande en 2025 ?"
+  sql: "SELECT ROUND(SUM(ca) * 1.0 / COUNT(*), 2) FROM ventes WHERE quantite > 0 AND date_vente LIKE '2025%'"
+- id: q12
+  question: "Quelle est la marge brute par région au premier semestre 2026 ?"
+  sql: "SELECT c.region, ROUND(SUM(v.ca - v.cout), 2) FROM ventes v JOIN clients c ON c.client_id = v.client_id WHERE v.quantite > 0 AND v.date_vente BETWEEN '2026-01-01' AND '2026-06-30' GROUP BY c.region"
+- id: q13
+  question: "Quel est le CA par gamme (Standard / Premium) en 2025 ?"
+  sql: "SELECT p.gamme, ROUND(SUM(v.ca), 2) FROM ventes v JOIN produits p ON p.produit_id = v.produit_id WHERE v.quantite > 0 AND v.date_vente LIKE '2025%' GROUP BY p.gamme"
+- id: q14
+  question: "Quel est le taux de remise moyen par catégorie ?"
+  sql: "SELECT p.categorie, ROUND(AVG(v.remise), 4) FROM ventes v JOIN produits p ON p.produit_id = v.produit_id WHERE v.quantite > 0 GROUP BY p.categorie"
+- id: q15
+  question: "Quel est le CA de la région Ouest en 2025 et en 2026 (janvier à septembre) ?"
+  sql: "SELECT substr(v.date_vente, 1, 4), ROUND(SUM(v.ca), 2) FROM ventes v JOIN clients c ON c.client_id = v.client_id WHERE v.quantite > 0 AND c.region = 'Ouest' AND substr(v.date_vente, 6, 2) <= '09' AND v.date_vente >= '2025' GROUP BY 1"
+- id: q16
+  question: "Quels sont les 10 premiers clients par CA sur toute la période ?"
+  sql: "SELECT c.raison_sociale, ROUND(SUM(v.ca), 2) AS ca FROM ventes v JOIN clients c ON c.client_id = v.client_id WHERE v.quantite > 0 GROUP BY c.client_id ORDER BY ca DESC LIMIT 10"
+- id: q17
+  question: "Combien de lignes de commande par catégorie en 2026 ?"
+  sql: "SELECT p.categorie, COUNT(*) FROM ventes v JOIN produits p ON p.produit_id = v.produit_id WHERE v.quantite > 0 AND v.date_vente LIKE '2026%' GROUP BY p.categorie"
+- id: q18
+  question: "Quel est l'objectif de CA total de l'année 2025 ?"
+  sql: "SELECT SUM(objectif_ca) FROM objectifs WHERE mois LIKE '2025%'"
+- id: q19
+  question: "Quel est le CA trimestriel en 2025 ?"
+  sql: "SELECT 'T' || ((CAST(substr(date_vente, 6, 2) AS INTEGER) + 2) / 3) AS trimestre, ROUND(SUM(ca), 2) FROM ventes WHERE quantite > 0 AND date_vente LIKE '2025%' GROUP BY trimestre"
+- id: q20
+  question: "Quel est le CA par catégorie et par région en 2025 ?"
+  sql: "SELECT c.region, p.categorie, ROUND(SUM(v.ca), 2) FROM ventes v JOIN clients c ON c.client_id = v.client_id JOIN produits p ON p.produit_id = v.produit_id WHERE v.quantite > 0 AND v.date_vente LIKE '2025%' GROUP BY 1, 2"

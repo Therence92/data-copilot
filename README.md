@@ -1,0 +1,135 @@
+# 📊 Data Copilot commercial
+
+**Fiabiliser la donnée → l'explorer en langage naturel → la commenter pour la direction.**
+
+Un assistant IA pour Data Analyst, en trois modules reliés à une même base commerciale
+(ventes, clients, groupes Grands Comptes, produits, objectifs) :
+
+| Module | Ce qu'il fait | Qui calcule ? |
+|---|---|---|
+| 🧹 **Qualité des données** | Contrôle chaque table et la cohérence entre tables (doublons approximatifs, SIRET invalides, champs vides, clés orphelines, valeurs aberrantes). Score de fiabilité /100, export Excel des anomalies, plan d'action priorisé. | Python (règles), le LLM priorise |
+| 💬 **Copilote KPI** | Question en français → SQL → résultat → réponse + graphique. Corrige lui-même ses requêtes en cas d'erreur. | La base (SQL), le LLM écrit la requête |
+| 📝 **Commentaire CODIR** | Réalisé vs M-1, N-1 et objectif, par région et catégorie, puis commentaire rédigé de 150 mots. Vérification automatique que chaque chiffre cité existe bien dans les données. | Python, le LLM rédige |
+
+Chaque résultat s'exporte en **Excel** (graphique natif modifiable, formules, onglet de traçabilité avec le SQL),
+**PowerPoint** (graphique natif modifiable), **PNG** et **CSV**.
+
+> **Principe clé : le LLM ne calcule jamais un chiffre.** SQL et Python calculent, le LLM interprète et rédige.
+> Un contrôle automatique signale tout chiffre du commentaire qui n'existe pas dans les données.
+
+---
+
+## Démarrage rapide
+
+```bash
+git clone https://github.com/<vous>/data-copilot.git
+cd data-copilot
+python -m venv .venv && source .venv/bin/activate      # Windows : .venv\Scripts\activate
+pip install -r requirements.txt
+python data/generate_data.py                            # crée data/copilot.db
+cp .env.example .env                                    # puis choisissez le fournisseur LLM
+streamlit run app.py
+```
+
+Sans clé API, l'application tourne en mode **mock** (réponses de démonstration) : pratique pour tester l'interface.
+
+## Choisir le LLM
+
+Une seule ligne dans `.env` :
+
+```
+LLM_PROVIDER=groq      # groq | claude | openai | mock
+GROQ_API_KEY=...
+```
+
+- **Groq** : gratuit avec quotas, idéal pendant le développement.
+- **Claude / OpenAI** : plus fiables sur les jointures complexes, à utiliser pour la démo.
+
+Le choix se fait aussi en direct dans la barre latérale de l'application.
+
+## Architecture
+
+```
+data-copilot/
+├── app.py                    # interface Streamlit (3 onglets)
+├── config/dictionnaire.yaml  # tables, colonnes, jointures, KPI officiels, règles métier
+├── data/generate_data.py     # base SQLite fictive + erreurs volontaires
+├── src/
+│   ├── llm.py                # couche multi-LLM (claude / openai / groq / mock)
+│   ├── db.py                 # accès LECTURE SEULE + garde-fous SQL
+│   ├── catalog.py            # dictionnaire de données, sélection des tables
+│   ├── agent_kpi.py          # module 1 : boucle d'agent SQL
+│   ├── quality.py            # module 2 : contrôles qualité pilotés par le dictionnaire
+│   ├── commentary.py         # module 3 : faits calculés + rédaction + anti-hallucination
+│   └── export.py             # Excel / PowerPoint / PNG / CSV
+├── benchmark/                # comparaison des LLM sur 20 questions de référence
+└── tests/                    # tests automatisés (sans clé API)
+```
+
+### Le dictionnaire de données (le cœur du projet)
+
+`config/dictionnaire.yaml` décrit chaque table, ses colonnes, ses **clés étrangères** et ses règles
+(`obligatoire`, `format: siret`, `min`, `doublons_flous`...). Il définit aussi **une seule fois** chaque KPI
+(`marge = SUM(ca - cout)`...).
+
+- L'agent KPI le lit pour savoir **quelles jointures faire** et **quelle formule utiliser**.
+- Le module Qualité en déduit **automatiquement ses contrôles** : ajoutez `obligatoire: true` à une colonne
+  et le contrôle existe.
+- Au-delà de 8 tables, l'agent sélectionne d'abord les tables utiles à la question, puis ajoute
+  les tables reliées par clé étrangère.
+
+**Brancher vos propres données** : remplacez `data/copilot.db` (ou changez `DB_PATH`) et décrivez vos tables
+dans le dictionnaire. Aucune ligne de code à modifier.
+
+### La boucle d'agent (sans framework)
+
+1. Le LLM reçoit le schéma, les KPI officiels et les règles métier.
+2. Il répond en JSON : `{"action": "sql", "requete": "..."}` ou `{"action": "final", "reponse": "...", "graphique": {...}}`.
+3. La requête s'exécute en **lecture seule** (SQLite `mode=ro` + filtre : SELECT uniquement, une requête à la fois).
+4. En cas d'erreur, le message d'erreur est renvoyé au LLM qui corrige sa requête (3 essais maximum).
+5. Le graphique proposé est vérifié par rapport aux colonnes réellement obtenues.
+
+## Comparer les LLM
+
+```bash
+python -m benchmark.run_benchmark --providers groq claude openai
+```
+
+Le script pose les 20 questions de `benchmark/questions.yaml` et compare chaque résultat à une requête
+de référence écrite à la main. Il mesure le taux de bonnes réponses, le nombre d'essais SQL, le temps
+et les tokens. Le détail est enregistré en CSV.
+
+| Fournisseur | Modèle | Bonnes réponses | Temps moyen |
+|---|---|---|---|
+| *à compléter après votre exécution* | | | |
+
+## Tests
+
+```bash
+pytest -q
+```
+
+Ces tests couvrent les garde-fous SQL, la détection des erreurs injectées, la boucle d'agent, le contrôle
+anti-hallucination et l'ouverture des exports.
+
+## Mise en ligne (Streamlit Community Cloud)
+
+1. Publiez le dépôt sur GitHub (le fichier `.env` est exclu par `.gitignore`).
+2. Sur share.streamlit.io, créez l'application à partir de `app.py`.
+3. Ajoutez vos clés dans **Settings → Secrets** (`LLM_PROVIDER`, `GROQ_API_KEY`...), jamais dans le code.
+4. `MAX_QUESTIONS_PAR_SESSION` limite le nombre de questions par visiteur, pour protéger votre facture API.
+
+> Si `data/copilot.db` n'existe pas, l'application la génère automatiquement au premier lancement.
+
+## Données
+
+Toutes les données sont **fictives**, générées par `data/generate_data.py` : 16 000 lignes de ventes
+(janvier 2024 à septembre 2026), 434 clients, 15 groupes, 32 produits et des objectifs mensuels par région.
+Des erreurs ont été introduites volontairement : 14 quasi-doublons, 18 SIRET invalides, des e-mails
+manquants ou mal formés, 25 ventes orphelines, 9 quantités négatives et des rattachements à des groupes inexistants.
+
+---
+
+*Projet réalisé par Thierry Mouenda, Data Analyst. Il prolonge mon expérience terrain : migration et fiabilisation
+d'une base clients vers Sage X3, dashboards Power BI alimentés par Salesforce, KPI présentés en comité de direction.*
+

@@ -1,0 +1,80 @@
+"""Dictionnaire de données : chargement, rendu pour le LLM, sélection des tables."""
+from __future__ import annotations
+
+from functools import lru_cache
+
+import yaml
+
+from . import config, db
+
+
+@lru_cache
+def load() -> dict:
+    with open(config.DICTIONNAIRE_PATH, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def tables() -> dict:
+    return load()["tables"]
+
+
+def foreign_keys() -> list[tuple[str, str, str, str]]:
+    """[(table, colonne, table_cible, colonne_cible), ...]"""
+    out = []
+    for t, spec in tables().items():
+        for col, cible in (spec.get("cles_etrangeres") or {}).items():
+            tt, tc = cible.split(".")
+            out.append((t, col, tt, tc))
+    return out
+
+
+def with_related(selected: list[str]) -> list[str]:
+    """Ajoute les tables reliées par clé étrangère pour que les jointures restent possibles."""
+    sel = set(selected)
+    for t, _, tt, _ in foreign_keys():
+        if t in sel:
+            sel.add(tt)
+    return [t for t in tables() if t in sel]
+
+
+def exemples_valeurs(table: str, col: str, n: int = 5) -> list:
+    try:
+        df = db.run_select(f"SELECT DISTINCT {col} FROM {table} WHERE {col} IS NOT NULL LIMIT {n}", n)
+        return df.iloc[:, 0].tolist()
+    except Exception:
+        return []
+
+
+def render_schema(selected: list[str] | None = None, with_examples: bool = True) -> str:
+    lines = []
+    for t, spec in tables().items():
+        if selected and t not in selected:
+            continue
+        lines.append(f"TABLE {t} -- {spec.get('description', '')}")
+        for col, c in spec["colonnes"].items():
+            ex = ""
+            if with_examples and c.get("type") == "texte" and not col.endswith("_id"):
+                vals = c.get("valeurs") or exemples_valeurs(t, col)
+                if vals:
+                    ex = f" ex: {', '.join(map(str, vals[:5]))}"
+            lines.append(f"  - {col} ({c.get('type')}) : {c.get('description', '')}{ex}")
+        for col, cible in (spec.get("cles_etrangeres") or {}).items():
+            lines.append(f"  JOINTURE {t}.{col} = {cible}")
+        for j in spec.get("jointures_conseillees") or []:
+            lines.append(f"  JOINTURE CONSEILLEE {j}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def render_kpi() -> str:
+    d = load()
+    lines = ["KPI OFFICIELS (utiliser exactement ces définitions) :"]
+    for k, v in d.get("kpi", {}).items():
+        lines.append(f"  - {k} ({v['libelle']}) = {v['sql']}")
+    lines.append("REGLES METIER :")
+    lines += [f"  - {r}" for r in d.get("regles_metier", [])]
+    return "\n".join(lines)
+
+
+def render_table_summaries() -> str:
+    return "\n".join(f"- {t} : {s.get('description', '')}" for t, s in tables().items())

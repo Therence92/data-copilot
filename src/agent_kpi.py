@@ -1,0 +1,158 @@
+"""Module 1 – Copilote KPI : question en français -> SQL -> résultat -> réponse + graphique.
+
+Boucle d'agent codée à la main (pas de framework) :
+  1. sélection des tables utiles (si la base en contient beaucoup)
+  2. le LLM propose une action JSON : {"action": "sql", ...} ou {"action": "final", ...}
+  3. on exécute le SQL en lecture seule ; en cas d'erreur, on renvoie l'erreur au LLM
+     qui corrige sa requête (jusqu'à MAX_ESSAIS_SQL fois)
+Le LLM ne calcule jamais un chiffre : tous les chiffres viennent de la base.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+import pandas as pd
+
+from . import catalog, config, db
+from .llm import BaseLLM, extract_json
+
+SYSTEM_KPI = """TACHE: COPILOTE_KPI
+Tu es un data analyst senior. Tu réponds aux questions métier en interrogeant une base SQLite.
+
+{schema}
+{kpi}
+
+PROTOCOLE : réponds UNIQUEMENT par un objet JSON, sans texte autour.
+- Pour exécuter une requête :
+  {{"action": "sql", "requete": "SELECT ..."}}
+- Quand tu as le résultat et peux conclure :
+  {{"action": "final", "reponse": "2 à 4 phrases en français, avec les chiffres clés du résultat",
+    "graphique": {{"type": "barres|barres_horizontales|ligne|camembert|aucun", "x": "<colonne>", "y": "<colonne>", "couleur": "<colonne ou null>"}}}}
+
+RÈGLES :
+- SQLite uniquement (strftime / substr pour les dates, pas de DATE_TRUNC). Une seule requête SELECT.
+- Utilise les définitions de KPI officielles et les règles métier ci-dessus.
+- Donne des alias clairs aux colonnes calculées (ca, marge, taux_marge...). Arrondis avec ROUND.
+- La dernière date disponible s'obtient avec MAX(date_vente) ; "ce mois-ci" = dernier mois disponible.
+- Dans "reponse", ne cite QUE des chiffres présents dans le résultat SQL. Si la question est ambiguë,
+  précise l'hypothèse retenue. Si la question n'est pas répondable avec la base, dis-le.
+"""
+
+SYSTEM_SELECTION = """TACHE: SELECTION_TABLES
+Voici les tables disponibles :
+{resume}
+Renvoie UNIQUEMENT un JSON {{"tables": ["..."]}} listant les tables nécessaires pour répondre à la question."""
+
+
+@dataclass
+class ReponseKPI:
+    question: str
+    reponse: str = ""
+    sql: str = ""
+    resultat: pd.DataFrame = field(default_factory=pd.DataFrame)
+    graphique: dict = field(default_factory=dict)
+    tables_utilisees: list[str] = field(default_factory=list)
+    essais: int = 0
+    erreur: str = ""
+    trace: list[dict] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.erreur
+
+
+def selectionner_tables(question: str, llm: BaseLLM) -> list[str]:
+    toutes = list(catalog.tables())
+    if len(toutes) <= config.SEUIL_SELECTION_TABLES:
+        return toutes
+    try:
+        rep = extract_json(llm.complete(
+            SYSTEM_SELECTION.format(resume=catalog.render_table_summaries()),
+            [{"role": "user", "content": question}],
+        ))
+        choisies = [t for t in rep.get("tables", []) if t in toutes] or toutes
+    except Exception:
+        choisies = toutes
+    return catalog.with_related(choisies)
+
+
+def _apercu(df: pd.DataFrame, n: int = 30) -> str:
+    txt = df.head(n).to_csv(index=False)
+    if len(df) > n:
+        txt += f"... ({len(df)} lignes au total, {n} affichées)\n"
+    return txt
+
+
+def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) -> ReponseKPI:
+    rep = ReponseKPI(question=question)
+    rep.tables_utilisees = selectionner_tables(question, llm)
+    system = SYSTEM_KPI.format(schema=catalog.render_schema(rep.tables_utilisees), kpi=catalog.render_kpi())
+    messages = list(historique or []) + [{"role": "user", "content": question}]
+
+    for _ in range(config.MAX_ESSAIS_SQL + 2):  # quelques tours de plus pour la réponse finale
+        brut = llm.complete(system, messages)
+        messages.append({"role": "assistant", "content": brut})
+        try:
+            action = extract_json(brut)
+        except Exception as e:
+            messages.append({"role": "user", "content": f"Réponse illisible ({e}). Renvoie uniquement le JSON demandé."})
+            continue
+        rep.trace.append(action)
+
+        if action.get("action") == "sql":
+            rep.essais += 1
+            sql = action.get("requete", "")
+            try:
+                df = db.run_select(sql)
+            except Exception as e:
+                if rep.essais >= config.MAX_ESSAIS_SQL:
+                    rep.erreur = f"SQL en échec après {rep.essais} essais : {e}"
+                    rep.sql = sql
+                    return rep
+                messages.append({"role": "user", "content": f"ERREUR_SQL : {e}\nCorrige la requête."})
+                continue
+            rep.sql, rep.resultat = sql, df
+            note = " (résultat tronqué)" if df.attrs.get("tronque") else ""
+            messages.append({"role": "user", "content":
+                             f"RESULTAT_SQL{note} ({len(df)} lignes) :\n{_apercu(df)}\n"
+                             "Si le résultat répond à la question, renvoie l'action final. Sinon, une nouvelle requête."})
+            continue
+
+        if action.get("action") == "final":
+            if rep.resultat.empty and not rep.sql:
+                rep.reponse = action.get("reponse", "")
+                return rep
+            rep.reponse = action.get("reponse", "")
+            rep.graphique = valider_graphique(action.get("graphique") or {}, rep.resultat)
+            return rep
+
+        messages.append({"role": "user", "content": "Action inconnue. Utilise 'sql' ou 'final'."})
+
+    rep.erreur = rep.erreur or "L'agent n'a pas conclu dans le nombre de tours autorisé."
+    return rep
+
+
+def valider_graphique(g: dict, df: pd.DataFrame) -> dict:
+    """Le LLM propose un graphique ; on vérifie qu'il est cohérent avec les colonnes réelles."""
+    if df.empty or g.get("type") in (None, "aucun"):
+        return {"type": "aucun"}
+    cols = list(df.columns)
+    num = [c for c in cols if pd.api.types.is_numeric_dtype(df[c])]
+    x = g.get("x") if g.get("x") in cols else next((c for c in cols if c not in num), cols[0])
+    y = g.get("y") if g.get("y") in num else (num[0] if num else None)
+    if y is None or x == y:
+        return {"type": "aucun"}
+    couleur = g.get("couleur") if g.get("couleur") in cols and g.get("couleur") not in (x, y) else None
+    t = g.get("type") if g.get("type") in ("barres", "barres_horizontales", "ligne", "camembert") else "barres"
+    return {"type": t, "x": x, "y": y, "couleur": couleur}
+
+
+def historique_conversation(reponses: list[ReponseKPI], n: int = 3) -> list[dict]:
+    """Mémoire courte : les n derniers échanges, pour les questions de suivi ("et en 2025 ?")."""
+    msgs = []
+    for r in reponses[-n:]:
+        msgs.append({"role": "user", "content": r.question})
+        msgs.append({"role": "assistant", "content": json.dumps(
+            {"action": "final", "reponse": r.reponse, "sql_utilise": r.sql}, ensure_ascii=False)})
+    return msgs
