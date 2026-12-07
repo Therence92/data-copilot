@@ -10,6 +10,7 @@ Le LLM ne calcule jamais un chiffre : tous les chiffres viennent de la base.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 
 import pandas as pd
@@ -41,6 +42,8 @@ RÈGLES :
 - Dans "reponse", ne cite QUE des chiffres présents dans le résultat SQL ou dans FAITS_CALCULES,
   recopiés tels qu'ils y sont écrits. Si la question est ambiguë, précise l'hypothèse retenue.
   Si la question n'est pas répondable avec la base, dis-le.
+- « Quel est le plus / le moins… », « meilleur », « pire » : renvoie un TOP 5 trié (LIMIT 5), pas une seule
+  ligne, pour que le graphique montre l'écart avec les suivants ; la réponse cite la 1re ligne.
 - CLASSEMENTS : n'établis JAMAIS un classement toi-même et ne fais aucun calcul (somme, écart, moyenne, part).
   Pour dire qui est en tête, qui suit qui (« suivi de »), qui est 2e ou le plus bas, ou pour citer un total
   ou un écart, utilise UNIQUEMENT le classement et les valeurs de FAITS_CALCULES.
@@ -130,6 +133,7 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
                     return rep
                 messages.append({"role": "user", "content": f"ERREUR_SQL : {e}\nCorrige la requête."})
                 continue
+            sql, df = elargir_top1(sql, df)
             tronque = df.attrs.get("tronque")
             df = faits_kpi.trier(df)            # ordre fiable pour le tableau, le graphique et le LLM
             df.attrs["tronque"] = tronque
@@ -188,6 +192,27 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
 
     rep.erreur = rep.erreur or "L'agent n'a pas conclu dans le nombre de tours autorisé."
     return rep
+
+
+LIMIT_1_FINAL = re.compile(r"\blimit\s+1\s*;?\s*$", re.I)
+TAILLE_TOP = 5
+
+
+def elargir_top1(sql: str, df: pd.DataFrame) -> tuple[str, pd.DataFrame]:
+    """« Quelle catégorie a le plus progressé ? » : une requête en LIMIT 1 donne un graphique d'une seule barre.
+
+    On la relance en LIMIT 5 : la réponse reste la 1re ligne, mais le graphique montre l'écart avec
+    les suivants et la vérification des classements peut s'appuyer sur ces lignes. Sans effet si la
+    requête ne se termine pas par LIMIT 1 ou si la version élargie échoue.
+    """
+    if len(df) != 1 or not LIMIT_1_FINAL.search(sql.strip()):
+        return sql, df
+    sql_top = LIMIT_1_FINAL.sub(f"LIMIT {TAILLE_TOP}", sql.strip())
+    try:
+        df_top = db.run_select(sql_top)
+    except Exception:
+        return sql, df
+    return (sql_top, df_top) if len(df_top) > 1 else (sql, df)
 
 
 def _bornes_donnees() -> tuple[str | None, str | None]:
