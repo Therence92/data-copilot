@@ -40,7 +40,9 @@ RÈGLES :
 - "Les N derniers mois" = N mois calendaires COMPLETS finissant au dernier mois disponible, jamais une fenêtre
   au jour près (date(..., '-12 months') coupe le premier mois). Utilise la règle métier correspondante.
 - Dans "reponse", ne cite QUE des chiffres présents dans le résultat SQL ou dans FAITS_CALCULES,
-  recopiés tels qu'ils y sont écrits. Si la question est ambiguë, précise l'hypothèse retenue.
+  recopiés tels qu'ils y sont écrits. Nomme le KPI calculé avec son libellé officiel (ex. « CA facturé
+  produits ») ; si la question est ambiguë (ex. « CA » sans préciser facturé ou encaissé), dis quelle
+  lecture tu as retenue.
   Si la question n'est pas répondable avec la base, dis-le.
 - « Quel est le plus / le moins… », « meilleur », « pire » : renvoie un TOP 5 trié (LIMIT 5), pas une seule
   ligne, pour que le graphique montre l'écart avec les suivants ; la réponse cite la 1re ligne.
@@ -69,6 +71,8 @@ class ReponseKPI:
     avertissements: list[str] = field(default_factory=list)
     chiffres_non_verifies: list[str] = field(default_factory=list)
     classements_incorrects: list[str] = field(default_factory=list)
+    definitions: list[str] = field(default_factory=list)   # définitions des KPI utilisés par la requête
+    ambiguites: list[str] = field(default_factory=list)    # lecture retenue quand la question est ambiguë
 
     @property
     def verifiee(self) -> bool:
@@ -130,7 +134,7 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
                 if rep.essais >= config.MAX_ESSAIS_SQL:
                     rep.erreur = f"SQL en échec après {rep.essais} essais : {e}"
                     rep.sql = sql
-                    return rep
+                    return _expliciter(rep)
                 messages.append({"role": "user", "content": f"ERREUR_SQL : {e}\nCorrige la requête."})
                 continue
             sql, df = elargir_top1(sql, df)
@@ -173,11 +177,11 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
                                      "Sinon, renvoie de nouveau ton action final."})
                     continue
                 rep.reponse = action.get("reponse", "")
-                return rep
+                return _expliciter(rep)
             rep.reponse = action.get("reponse", "")
             rep.graphique = valider_graphique(action.get("graphique") or {}, rep.resultat)
             if verifier(rep, question) or relu:
-                return rep
+                return _expliciter(rep)
             # Une seule relecture : on signale précisément les erreurs au LLM pour qu'il corrige.
             relu = True
             messages.append({"role": "user", "content":
@@ -191,6 +195,15 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
         messages.append({"role": "user", "content": "Action inconnue. Utilise 'sql' ou 'final'."})
 
     rep.erreur = rep.erreur or "L'agent n'a pas conclu dans le nombre de tours autorisé."
+    return _expliciter(rep)
+
+
+def _expliciter(rep: ReponseKPI) -> ReponseKPI:
+    """Ajoute la définition des KPI calculés et, si la question est ambiguë, la lecture retenue.
+
+    Fait par le code à partir du dictionnaire, pas par le LLM : l'information est toujours affichée."""
+    rep.definitions = catalog.definitions_utilisees(rep.sql)
+    rep.ambiguites = catalog.ambiguites(rep.question) if rep.sql else []
     return rep
 
 

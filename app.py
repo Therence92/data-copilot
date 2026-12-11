@@ -150,6 +150,10 @@ with tab_kpi:
             if r.erreur:
                 st.error(md(r.erreur))
             st.markdown(md(r.reponse))
+            for a in r.ambiguites:
+                st.info("❔ " + md(a))
+            for d in r.definitions:
+                st.caption("📐 " + md(d))
             for a in r.avertissements:
                 st.info("ℹ " + md(a))
             if r.classements_incorrects:
@@ -167,8 +171,10 @@ with tab_kpi:
                 st.caption(f"Tables fournies à l'agent : {', '.join(r.tables_utilisees)} · essais SQL : {r.essais}")
             if not r.resultat.empty:
                 boutons_export("reponse", r.resultat, r.graphique,
-                               export.excel_reponse(r.question, r.resultat, r.graphique, r.sql, rq.score, r.reponse),
-                               export.pptx_reponse(r.question, r.reponse, r.resultat, r.graphique,
+                               export.excel_reponse(r.question, r.resultat, r.graphique, r.sql, rq.score,
+                                                    " ".join([r.reponse] + r.definitions)),
+                               export.pptx_reponse(r.question, " ".join([r.reponse] + r.definitions),
+                                                   r.resultat, r.graphique,
                                                    f"Source : {info.get('libelle', source)} · fiabilité {int(rq.score)}/100"),
                                r.question)
 

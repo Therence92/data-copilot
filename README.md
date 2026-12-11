@@ -108,6 +108,8 @@ Ce qu'un dictionnaire peut déclarer, en plus des tables et des KPI :
 | `table_faits:`, `date_transactions:` | table et colonne de date des transactions (fiches jamais utilisées, mois incomplets) |
 | `controles_sql:` | contrôles qualité métier écrits en SQL (ex. « commande livrée sans date de livraison ») |
 | `codir:` | requête qui donne le CA par mois, « région » et « catégorie » pour le commentaire CODIR, objectifs facultatifs |
+| `kpi.<nom>.definition`, `reperes` | définition affichée sous chaque réponse dont la requête utilise les colonnes `reperes` (on sait toujours quel CA a été calculé) |
+| `ambiguites:` | mots qui rendent une question ambiguë (ex. « CA » sans « facturé » ni « encaissé ») : la lecture retenue et les autres lectures possibles s'affichent sous la réponse |
 | `exemples_questions:` | questions proposées dans l'onglet Copilote KPI |
 
 Si la source n'a ni coût de revient ni objectifs (cas d'Olist), la marge et l'atteinte de l'objectif

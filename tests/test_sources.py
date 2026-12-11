@@ -196,3 +196,36 @@ def test_top1_elargi_en_top5(olist):
     assert df.categorie.iloc[0] == "Beauté et santé"
     autre = "SELECT COUNT(*) AS n FROM orders"       # une seule ligne sans LIMIT 1 : inchangé
     assert agent_kpi.elargir_top1(autre, db.run_select(autre))[0] == autre
+
+
+# --- définition du CA et ambiguïté facturé / encaissé ----------------------------
+@pytest.mark.parametrize("question, ambigu", [
+    ("Quel est le CA et le nombre de commandes par trimestre en 2017 ?", True),
+    ("Chiffre d'affaires par macro-région", True),
+    ("Quel est le CA encaissé en 2017 ?", False),
+    ("CA facturé avec frais de port en 2018", False),
+    ("Montant des paiements par moyen de paiement", False),
+    ("Note moyenne par catégorie", False),
+])
+def test_ambiguite_ca_signalee(olist, question, ambigu):
+    msgs = catalog.ambiguites(question)
+    assert bool(msgs) is ambigu
+    if ambigu:
+        assert "facturé produits" in msgs[0] and "encaissé" in msgs[0]
+
+
+def test_definitions_du_kpi_reperees_dans_le_sql(olist):
+    sql_ca = "SELECT ROUND(SUM(i.price), 2) AS ca FROM order_items i"
+    assert catalog.definitions_utilisees(sql_ca) == [catalog.load()["kpi"]["ca"]["definition"]]
+    sql_paye = "SELECT SUM(p.payment_value) AS montant FROM order_payments p"
+    assert "encaissé" in catalog.definitions_utilisees(sql_paye)[0]
+    assert len(catalog.definitions_utilisees("SELECT SUM(i.price + i.freight_value) FROM order_items i")) == 2
+    assert catalog.definitions_utilisees("SELECT COUNT(*) FROM orders") == []
+
+
+def test_reponse_affiche_definition_et_hypothese(olist, llm):
+    r = agent_kpi.demander("Quel est le CA par macro-région ?", llm)
+    assert r.ok and r.definitions and "hors frais de port" in r.definitions[0]
+    assert r.ambiguites
+    r2 = agent_kpi.demander("CA facturé par macro-région", llm)
+    assert r2.definitions and not r2.ambiguites
