@@ -352,7 +352,8 @@ def classements_incorrects(texte: str, faits: Faits) -> list[str]:
 MOIS = re.compile(r"^\d{4}-\d{2}$")
 FENETRE_AU_JOUR = re.compile(r"'\s*[-+]\s*\d+\s+(?:days?|months?|years?)\s*'", re.IGNORECASE)
 SEUIL_PARTIEL = 0.5      # bord < 50 % de la médiane des autres mois : quasi certainement partiel
-SEUIL_FENETRE = 0.85     # avec une fenêtre au jour près dans le SQL, on est plus strict
+SEUIL_FENETRE = 0.85
+SEUIL_RESIDUEL = 0.1     # après un 1er mois écarté sur ce bord : on n'écarte le suivant que s'il est quasi vide     # avec une fenêtre au jour près dans le SQL, on est plus strict
 
 
 @dataclass
@@ -360,6 +361,7 @@ class MoisPartiel:
     mois: str
     position: str        # "premier" ou "dernier"
     raison: str
+    ratio: float | None = None   # valeur du mois / médiane des autres (si c'est ce signal qui l'a repéré)
 
 
 def mois_partiels(df: pd.DataFrame, sql: str = "", premiere_date: str | None = None,
@@ -383,7 +385,7 @@ def mois_partiels(df: pd.DataFrame, sql: str = "", premiere_date: str | None = N
     out = []
     for pos, i, voisins in (("premier", 0, serie[m].iloc[1:]), ("dernier", len(serie) - 1, serie[m].iloc[:-1])):
         v, med = serie[m].iloc[i], voisins.median()
-        raison = None
+        raison, r = None, None
         if pos == "dernier" and derniere_date and mois.iloc[i] == derniere_date[:7] \
                 and pd.Timestamp(derniere_date) != pd.Timestamp(derniere_date) + pd.offsets.MonthEnd(0):
             raison = f"les données s'arrêtent le {derniere_date}, en cours de mois"
@@ -393,10 +395,11 @@ def mois_partiels(df: pd.DataFrame, sql: str = "", premiere_date: str | None = N
         elif med and pd.notna(v) and med > 0:
             ratio = v / med
             if ratio < SEUIL_PARTIEL or (filtre_au_jour and ratio < SEUIL_FENETRE):
+                r = float(ratio)
                 raison = (f"{m} = {formater(v, False)}, soit {formater(ratio, True)} de la médiane des autres mois"
                           + (" ; la requête filtre au jour près" if filtre_au_jour else ""))
         if raison:
-            out.append(MoisPartiel(mois.iloc[i], pos, raison))
+            out.append(MoisPartiel(mois.iloc[i], pos, raison, r))
     return out
 
 

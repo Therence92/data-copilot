@@ -110,6 +110,10 @@ Ce qu'un dictionnaire peut déclarer, en plus des tables et des KPI :
 | `codir:` | requête qui donne le CA par mois, « région » et « catégorie » pour le commentaire CODIR, objectifs facultatifs |
 | `kpi.<nom>.definition`, `reperes` | définition affichée sous chaque réponse dont la requête utilise les colonnes `reperes` (on sait toujours quel CA a été calculé) |
 | `ambiguites:` | mots qui rendent une question ambiguë (ex. « CA » sans « facturé » ni « encaissé ») : la lecture retenue et les autres lectures possibles s'affichent sous la réponse |
+| `kpi.<nom>.motif` | variante de `reperes` : expression régulière sur le SQL (ex. alias « panier ») |
+| `dates_reference:` | phrase affichée quand la requête date ou filtre par cette colonne (achat, validation du paiement, livraison) |
+| `annees_incompletes:` | avertissement affiché quand une année partielle (Olist : 2018, janvier à août) est lue comme une année entière |
+| `controles_requete:` | pièges repérés dans le SQL généré (`motif`, ou `tables_ensemble` pour un double comptage de jointure) : l'agent fait réécrire la requête, sinon la réponse est marquée « à prendre avec prudence » |
 | `exemples_questions:` | questions proposées dans l'onglet Copilote KPI |
 
 Si la source n'a ni coût de revient ni objectifs (cas d'Olist), la marge et l'atteinte de l'objectif

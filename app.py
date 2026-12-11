@@ -172,8 +172,8 @@ with tab_kpi:
             if not r.resultat.empty:
                 boutons_export("reponse", r.resultat, r.graphique,
                                export.excel_reponse(r.question, r.resultat, r.graphique, r.sql, rq.score,
-                                                    " ".join([r.reponse] + r.definitions)),
-                               export.pptx_reponse(r.question, " ".join([r.reponse] + r.definitions),
+                                                    " ".join([r.reponse] + r.definitions + r.avertissements)),
+                               export.pptx_reponse(r.question, " ".join([r.reponse] + r.definitions + r.avertissements),
                                                    r.resultat, r.graphique,
                                                    f"Source : {info.get('libelle', source)} · fiabilité {int(rq.score)}/100"),
                                r.question)

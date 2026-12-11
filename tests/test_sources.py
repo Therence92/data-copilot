@@ -229,3 +229,116 @@ def test_reponse_affiche_definition_et_hypothese(olist, llm):
     assert r.ambiguites
     r2 = agent_kpi.demander("CA facturé par macro-région", llm)
     assert r2.definitions and not r2.ambiguites
+
+
+# --- autres pièges Olist : clients, date, période incomplète, panier, paiements --------
+SQL_DOUBLON = ("SELECT p.payment_type AS moyen, ROUND(SUM(i.price), 2) AS ca FROM order_items i "
+               "JOIN order_payments p ON p.order_id = i.order_id GROUP BY 1 ORDER BY ca DESC")
+SQL_SEPARE = ("SELECT p.payment_type AS moyen, ROUND(SUM(i.ca), 2) AS ca FROM order_payments p "
+              "JOIN (SELECT order_id, SUM(price) AS ca FROM order_items GROUP BY order_id) i ON i.order_id = p.order_id "
+              "WHERE p.payment_sequential = 1 GROUP BY 1 ORDER BY ca DESC")
+
+
+def test_doublons_de_jointure_paiements_reperes(olist):
+    """Le piège est réel : joindre articles et paiements gonfle le CA de plusieurs centaines de milliers de R$."""
+    vrai = db.run_select("SELECT SUM(price) AS ca FROM order_items").ca.iloc[0]
+    gonfle = db.run_select(SQL_DOUBLON).ca.sum()
+    assert gonfle > vrai * 1.03
+    assert catalog.controles_requete(SQL_DOUBLON)
+    assert catalog.controles_requete(SQL_SEPARE) == []          # sous-requête agrégée à part : correct
+    assert catalog.controles_requete("SELECT COUNT(*) FROM order_items i JOIN orders o ON o.order_id = i.order_id") == []
+
+
+def test_clients_comptes_par_personne(olist):
+    """customer_id change à chaque commande : compter les customer_id surestime le nombre de clients."""
+    n = db.run_select("SELECT COUNT(DISTINCT customer_id) AS a, COUNT(DISTINCT customer_unique_id) AS b FROM customers")
+    assert n.a.iloc[0] > n.b.iloc[0]
+    assert catalog.controles_requete("SELECT COUNT(DISTINCT c.customer_id) AS nb_clients FROM customers c")
+    assert catalog.controles_requete("SELECT COUNT(DISTINCT c.customer_unique_id) AS nb FROM customers c") == []
+    defs = catalog.definitions_utilisees("SELECT COUNT(DISTINCT c.customer_unique_id) AS nb FROM customers c")
+    assert defs and "une seule fois" in defs[0]
+
+
+@pytest.mark.parametrize("sql, attendu", [
+    ("SELECT substr(o.order_purchase_timestamp, 1, 7) AS mois, COUNT(*) AS n FROM orders o GROUP BY 1", "à l'achat"),
+    ("SELECT COUNT(*) FROM orders o WHERE o.order_approved_at LIKE '2018-%'", "validation du paiement"),
+    ("SELECT strftime('%Y-%m', order_delivered_customer_date) AS mois, COUNT(*) AS n FROM orders GROUP BY 1",
+     "à la livraison"),
+])
+def test_date_de_reference_affichee(olist, sql, attendu):
+    assert any(attendu in d for d in catalog.definitions_utilisees(sql))
+
+
+def test_calcul_de_delai_ne_change_pas_la_date(olist):
+    sql = ("SELECT AVG(julianday(o.order_delivered_customer_date) - julianday(substr(o.order_purchase_timestamp, 1, 10))) "
+           "AS delai FROM orders o")
+    assert catalog.definitions_utilisees(sql) == []
+
+
+def test_serie_datee_a_la_livraison_sans_mois_quasi_vides(olist):
+    """Datée à la livraison, la série finit par septembre (56 livraisons) et octobre 2018 (3) : les deux sont écartés,
+    mais la montée en charge de début 2017 n'est pas prise pour un mois incomplet."""
+    from tests.test_mois_complets import LLMScripte, _final, _sql
+    sql = ("SELECT substr(order_delivered_customer_date, 1, 7) AS mois, COUNT(*) AS nb_livraisons FROM orders "
+           "WHERE order_delivered_customer_date IS NOT NULL GROUP BY 1 ORDER BY 1")
+    r = agent_kpi.demander("Livraisons par mois", LLMScripte([_sql(sql), _sql(sql), _final("Série des livraisons.")]))
+    mois = r.resultat.mois.tolist()
+    assert mois[-1] == "2018-08" and mois[0] == "2017-02"
+    assert "2018-09" in r.avertissements[0] and "2018-10" in r.avertissements[0]
+    assert any("à la livraison" in d for d in r.definitions)
+
+
+@pytest.mark.parametrize("question, sql, resultat, avertit", [
+    ("CA 2017 et 2018", "SELECT substr(order_purchase_timestamp, 1, 4) AS annee, SUM(price) AS ca FROM t GROUP BY 1",
+     {"annee": ["2017", "2018"], "ca": [1.0, 2.0]}, True),
+    ("CA par année", "SELECT substr(order_purchase_timestamp, 1, 4) AS annee, SUM(price) AS ca FROM t GROUP BY 1",
+     {"annee": [2017, 2018], "ca": [1.0, 2.0]}, True),
+    ("Top catégories en 2018", "SELECT cat, SUM(price) AS ca FROM t WHERE d LIKE '2018-%' GROUP BY 1",
+     {"cat": ["a", "b"], "ca": [1.0, 2.0]}, True),
+    ("CA par mois en 2018", "SELECT substr(d, 1, 7) AS mois, SUM(price) AS ca FROM t WHERE d LIKE '2018-%' GROUP BY 1",
+     {"mois": ["2018-01", "2018-02"], "ca": [1.0, 2.0]}, False),
+    ("CA janvier-août 2017 et 2018", "SELECT substr(d, 1, 4) AS annee, SUM(price) AS ca FROM t "
+     "WHERE substr(d, 6, 2) <= '08' GROUP BY 1", {"annee": ["2017", "2018"], "ca": [1.0, 2.0]}, False),
+    ("CA par région", "SELECT region, SUM(price) AS ca FROM t GROUP BY 1", {"region": ["A"], "ca": [1.0]}, False),
+])
+def test_annee_2018_incomplete_signalee(olist, question, sql, resultat, avertit):
+    assert bool(catalog.periodes_incompletes(question, sql, pd.DataFrame(resultat))) is avertit
+
+
+def test_2016_ecartee_expliquee(olist):
+    assert any("janvier 2017" in m for m in catalog.ambiguites("CA de décembre 2016"))
+
+
+@pytest.mark.parametrize("question, ambigu", [
+    ("Évolution mensuelle du panier moyen", True),
+    ("Panier moyen par client en 2018", False),
+    ("Panier moyen avec frais de port", False),
+])
+def test_ambiguite_panier_moyen(olist, question, ambigu):
+    assert any("Panier moyen" in m for m in catalog.ambiguites(question)) is ambigu
+
+
+def test_panier_moyen_defini_et_pieges(olist):
+    sql = ("SELECT ROUND(SUM(i.price) * 1.0 / COUNT(DISTINCT o.order_id), 2) AS panier_moyen "
+           "FROM order_items i JOIN orders o ON o.order_id = i.order_id")
+    assert any("par commande" in d for d in catalog.definitions_utilisees(sql))
+    par_client = sql.replace("o.order_id), 2) AS panier_moyen", "c.customer_unique_id), 2) AS panier_client")
+    assert not any("par commande" in d for d in catalog.definitions_utilisees(par_client))
+    assert catalog.controles_requete("SELECT AVG(i.price) AS panier FROM order_items i", "Panier moyen en 2018")
+    assert catalog.controles_requete("SELECT AVG(i.price) AS prix FROM order_items i", "Prix moyen des articles") == []
+    assert catalog.controles_requete("SELECT AVG(p.payment_value) AS panier FROM order_payments p")
+
+
+def test_agent_fait_reecrire_une_jointure_en_doublon(olist):
+    from tests.test_mois_complets import LLMScripte, _final, _sql
+    llm = LLMScripte([_sql(SQL_DOUBLON), _sql(SQL_SEPARE), _final("Le CA par moyen de paiement est calculé.")])
+    r = agent_kpi.demander("CA par moyen de paiement", llm)
+    assert "piège connu" in llm.recus[1] and "plusieurs paiements" in llm.recus[1]
+    assert r.sql == SQL_SEPARE and not r.avertissements
+
+
+def test_agent_previent_si_le_doublon_reste(olist):
+    from tests.test_mois_complets import LLMScripte, _final, _sql
+    llm = LLMScripte([_sql(SQL_DOUBLON), _sql(SQL_DOUBLON), _final("Le CA par moyen de paiement est calculé.")])
+    r = agent_kpi.demander("CA par moyen de paiement", llm)
+    assert r.sql == SQL_DOUBLON and any("prudence" in a for a in r.avertissements)

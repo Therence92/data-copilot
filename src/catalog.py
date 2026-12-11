@@ -115,9 +115,100 @@ def definitions_utilisees(sql: str) -> list[str]:
     out = []
     for v in (load().get("kpi") or {}).values():
         reperes = v.get("reperes") or []
-        if v.get("definition") and any(re.search(rf"\b{re.escape(r)}\b", sql, re.I) for r in reperes):
+        if v.get("definition") and (any(re.search(rf"\b{re.escape(r)}\b", sql, re.I) for r in reperes)
+                                    or (v.get("motif") and re.search(v["motif"], sql, re.I))):
             if v["definition"] not in out:
                 out.append(v["definition"])
+    # Date de référence : quand la requête découpe ou filtre par une date, on dit laquelle.
+    for col, message in (load().get("dates_reference") or {}).items():
+        if re.search(_motif_datation(col.split(".")[-1]), sql, re.I):
+            message = " ".join(message.split())
+            if message not in out:
+                out.append(message)
+    return out
+
+
+def _motif_datation(col: str) -> str:
+    """La colonne sert à dater : découpage en année / mois (substr, strftime) ou filtre sur une période.
+
+    Un simple calcul de durée (julianday(livraison) - julianday(achat)) ne compte pas."""
+    c = rf"(?:\w+\.)?{re.escape(col)}"
+    return (rf"substr\(\s*{c}\s*,\s*1\s*,\s*[47]\s*\)"                       # année ou mois
+            rf"|strftime\(\s*'[^']*'\s*,\s*{c}\b"
+            rf"|{c}\s*(?:,\s*1\s*,\s*\d+\s*\))?\s*(?:like|between|>=|<=|>|<|=)\s*'\d{{4}}")  # filtre de période
+
+
+def controles_requete(sql: str, question: str = "") -> list[str]:
+    """Pièges connus de la base repérés dans une requête (`controles_requete` du dictionnaire).
+
+    Deux formes : `motif` (expression régulière sur le SQL, éventuellement limitée aux questions qui
+    contiennent `si_question`) ou `tables_ensemble` (tables agrégées dans le même SELECT : double comptage)."""
+    out = []
+    for c in load().get("controles_requete") or []:
+        if c.get("si_question") and not re.search(c["si_question"], question or "", re.I):
+            continue
+        touche = False
+        if c.get("motif"):
+            touche = bool(re.search(c["motif"], sql or "", re.I))
+        if c.get("tables_ensemble"):
+            touche = touche or any(_agrege_ensemble(bloc, c["tables_ensemble"]) for bloc in blocs_select(sql or ""))
+        if touche:
+            out.append(" ".join(c["message"].split()))
+    return out
+
+
+def blocs_select(sql: str) -> list[str]:
+    """Découpe une requête en blocs SELECT : chaque sous-requête entre parenthèses devient un bloc à part
+    (remplacée par « (sousreq) » dans le bloc parent)."""
+    blocs, pile, texte = [], [[]], sql
+    for ch in texte:
+        if ch == "(":
+            pile.append([])
+        elif ch == ")" and len(pile) > 1:
+            interieur = "".join(pile.pop())
+            if re.search(r"\bselect\b", interieur, re.I):
+                blocs.append(interieur)
+                pile[-1].append("(sousreq)")
+            else:
+                pile[-1].append("(" + interieur + ")")
+        else:
+            pile[-1].append(ch)
+    blocs.append("".join(pile[0]))
+    return blocs
+
+
+def _agrege_ensemble(bloc: str, noms: list[str]) -> bool:
+    """Vrai si toutes les tables `noms` sont jointes dans ce bloc ET qu'il agrège (SUM, AVG, COUNT)."""
+    tables_du_bloc = {m.lower() for m in re.findall(r"\b(?:from|join)\s+(\w+)", bloc, re.I)}
+    return all(n.lower() in tables_du_bloc for n in noms) and bool(re.search(r"\b(?:sum|avg|count)\s*\(", bloc, re.I))
+
+
+def periodes_incompletes(question: str, sql: str, resultat=None) -> list[str]:
+    """Avertissements `annees_incompletes` du dictionnaire : une année partielle est comparée telle quelle.
+
+    Déclenché si l'année apparaît dans la question, dans le SQL ou dans une colonne « année » du résultat,
+    sauf si le résultat est une série mensuelle (chaque mois se lit seul) ou si la requête borne
+    elle-même la période à l'intérieur de l'année (ex. '2018-06-30')."""
+    annees = load().get("annees_incompletes") or {}
+    if not annees or not sql:
+        return []
+    valeurs_resultat: set[str] = set()
+    if resultat is not None and not resultat.empty:
+        for col in resultat.columns:
+            v = resultat[col].dropna().astype(str)
+            if len(v) and v.str.fullmatch(r"\d{4}-\d{2}").all():
+                return []                                     # série mensuelle : rien de trompeur
+            if len(v) and v.str.fullmatch(r"\d{4}(\.0)?").all():
+                valeurs_resultat |= {x[:4] for x in v}
+    out = []
+    for annee, message in annees.items():
+        annee = str(annee)
+        cite = annee in (question or "") or annee in sql or annee in valeurs_resultat
+        borne = (re.search(rf"'{annee}-(0[2-9]|1[01])", sql)                       # ex. '2018-06-30'
+                 or re.search(r"substr\([^)]*,\s*6\s*,\s*2\s*\)|strftime\(\s*'%m'", sql, re.I))  # filtre sur le mois
+
+        if cite and not borne:
+            out.append(" ".join(message.split()))
     return out
 
 
