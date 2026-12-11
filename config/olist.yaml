@@ -161,10 +161,15 @@ kpi:
     libelle: "Panier moyen par commande (R$, hors frais de port)"
     sql: "SUM(order_items.price) * 1.0 / NULLIF(COUNT(DISTINCT orders.order_id), 0)"
     format: devise
+    definition: "Panier moyen = CA facturé produits ÷ nombre de commandes (par commande, hors frais de port)."
+    # repéré par l'alias de la colonne (panier, panier_moyen...), sauf panier par client ou avec frais de port
+    motif: "(?s)^(?!.*(?:customer_unique_id|freight_value)).*\\bpanier"
   nb_clients:
     libelle: "Clients distincts"
     sql: "COUNT(DISTINCT customers.customer_unique_id)"
     format: entier
+    definition: "Clients = personnes distinctes (customer_unique_id) : un client qui a commandé plusieurs fois compte une seule fois."
+    reperes: ["customer_unique_id"]
   note_moyenne:
     libelle: "Note de satisfaction moyenne (sur 5)"
     sql: "AVG(order_reviews.review_score)"
@@ -182,11 +187,12 @@ regles_metier:
   - "Montants en réais brésiliens (R$). Le CA par défaut est SUM(order_items.price), hors frais de port (CA facturé produits)."
   - "« CA avec frais de port » / « CA total facturé » = SUM(order_items.price + order_items.freight_value). « Encaissé », « payé », « paiements » = SUM(order_payments.payment_value) (montant_paye). Quand la question dit seulement « CA », garde la définition par défaut et nomme-la dans la réponse (« CA facturé produits »)."
   - "Exclure des KPI de vente les commandes annulées ou indisponibles : orders.order_status NOT IN ('canceled', 'unavailable')."
-  - "La date de référence d'une commande est orders.order_purchase_timestamp ; le mois s'obtient avec substr(order_purchase_timestamp, 1, 7)."
-  - "Données de janvier 2017 à août 2018. « Le mois dernier » / « ce mois-ci » = le dernier mois disponible : substr(orders.order_purchase_timestamp, 1, 7) = (SELECT MAX(substr(order_purchase_timestamp, 1, 7)) FROM orders)."
+  - "La date de référence d'une commande est orders.order_purchase_timestamp (date d'achat) ; le mois s'obtient avec substr(order_purchase_timestamp, 1, 7). N'utiliser order_approved_at (validation du paiement) ou order_delivered_customer_date (livraison) que si la question le demande (« validées », « livrées en mars »...)."
+  - "Données de janvier 2017 à août 2018 (les quelques commandes de 2016 et de septembre-octobre 2018 ont été écartées). 2018 ne couvre que janvier à août : pour comparer 2018 à 2017, comparer janvier-août de chaque année (substr(order_purchase_timestamp, 6, 2) <= '08') et le dire ; ne jamais comparer 2018 à l'année 2017 entière. « Le mois dernier » / « ce mois-ci » = le dernier mois disponible : substr(orders.order_purchase_timestamp, 1, 7) = (SELECT MAX(substr(order_purchase_timestamp, 1, 7)) FROM orders)."
   - "« Les N derniers mois » = les N mois calendaires COMPLETS qui se terminent au dernier mois disponible (jamais une fenêtre glissante au jour près). Filtre : substr(orders.order_purchase_timestamp, 1, 7) >= strftime('%Y-%m', (SELECT MAX(order_purchase_timestamp) FROM orders), 'start of month', '-(N-1) months'), ex. N = 12 → '-11 months'."
   - "Une commande peut avoir plusieurs articles et plusieurs paiements : compter les commandes avec COUNT(DISTINCT orders.order_id), et ne jamais joindre order_items et order_payments dans la même agrégation (double comptage) : agréger chaque table séparément puis joindre."
-  - "Pour compter des clients, utiliser customers.customer_unique_id (customer_id change à chaque commande)."
+  - "Pour compter des clients, utiliser customers.customer_unique_id (customer_id change à chaque commande : compter les customer_id revient à compter les commandes, et les clients fidèles disparaissent)."
+  - "Panier moyen = par commande, hors frais de port (KPI panier_moyen), avec un alias contenant « panier ». « Avec frais de port » = SUM(order_items.price + order_items.freight_value) / COUNT(DISTINCT orders.order_id). « Par client » = CA / COUNT(DISTINCT customers.customer_unique_id). Jamais AVG(order_items.price) (prix moyen d'un article) ni AVG(order_payments.payment_value) (moyenne par ligne de paiement)."
   - "Moyens de paiement (order_payments.payment_type), à traduire dans les réponses : credit_card = carte de crédit, boleto = boleto (paiement en espèces sur facture), voucher = bon d'achat, debit_card = carte de débit."
   - "Régions : customers.customer_region (macro-région IBGE) ou customers.customer_state (État). Catégories : products.product_category_name_fr (libellé français)."
 
@@ -199,6 +205,56 @@ ambiguites:
       « CA » sans précision : lecture retenue = CA facturé produits (prix des articles, hors frais de port,
       hors commandes annulées). Autres lectures possibles : CA avec frais de port, ou montant payé par les
       clients (approche de l'encaissé). Précisez-le dans la question pour changer de lecture.
+
+  - mots: "panier"
+    sauf: "client|commande|port|pay"
+    message: >-
+      « Panier moyen » sans précision : lecture retenue = par commande, hors frais de port (CA facturé
+      produits ÷ nombre de commandes). Autres lectures possibles : avec frais de port, ou par client
+      (dépense moyenne d'un client sur la période). Précisez-le dans la question pour changer de lecture.
+  - mots: "2016"
+    message: >-
+      La base commence en janvier 2017 : les quelques commandes de fin 2016 (mois manquants, volumes
+      de lancement) ont été écartées, car elles ne permettent aucune comparaison fiable.
+
+# Date de référence affichée sous la réponse quand la requête découpe ou filtre par cette date.
+dates_reference:
+  orders.order_purchase_timestamp: >-
+    Commandes datées à l'achat. Autres choix possibles : date de validation du paiement ou date de
+    livraison (le chiffre d'un mois change selon ce choix).
+  orders.order_approved_at: >-
+    Commandes datées à la validation du paiement : les commandes dont le paiement n'est pas validé
+    ne sont pas comptées.
+  orders.order_delivered_customer_date: >-
+    Commandes datées à la livraison : seules les commandes livrées comptent, et les mois après août 2018
+    sont incomplets (la base s'arrête aux commandes passées fin août 2018).
+
+# Années incomplètes : avertissement affiché si l'une d'elles est lue comme une année entière.
+annees_incompletes:
+  "2018": >-
+    2018 ne couvre que janvier à août (la base s'arrête fin août 2018) : un total 2018 ou un 3e trimestre
+    2018 ne se compare pas tel quel à 2017. Pour comparer, prendre janvier-août des deux années.
+
+# Pièges connus repérés dans le SQL généré : le LLM doit réécrire la requête, sinon l'utilisateur est prévenu.
+controles_requete:
+  - tables_ensemble: [order_items, order_payments]
+    message: >-
+      articles et paiements sont agrégés dans la même requête. Une commande a souvent plusieurs articles
+      et parfois plusieurs paiements (paiement en plusieurs fois, bon d'achat) : la jointure duplique les
+      lignes et gonfle les montants. Agréger chaque table séparément, puis joindre.
+  - motif: "count\\s*\\(\\s*distinct\\s+(?:\\w+\\.)?customer_id\\b"
+    message: >-
+      les clients sont comptés avec customer_id, qui change à chaque commande : on compte des commandes,
+      pas des personnes, et les clients fidèles disparaissent. Utiliser customers.customer_unique_id.
+  - motif: "avg\\s*\\(\\s*(?:\\w+\\.)?payment_value\\s*\\)"
+    message: >-
+      AVG(payment_value) fait une moyenne par ligne de paiement, pas par commande (une commande payée en
+      deux fois compte double). Sommer les paiements par commande avant de faire la moyenne.
+  - motif: "avg\\s*\\(\\s*(?:\\w+\\.)?price\\s*\\)"
+    si_question: "panier"
+    message: >-
+      AVG(price) donne le prix moyen d'un article, pas le panier moyen d'une commande (qui peut contenir
+      plusieurs articles). Utiliser le KPI panier_moyen.
 
 # Période couverte par les données (rappelée au LLM).
 periode_sql: "SELECT MIN(substr(order_purchase_timestamp, 1, 10)), MAX(substr(order_purchase_timestamp, 1, 10)) FROM orders"

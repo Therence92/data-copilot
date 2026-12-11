@@ -113,6 +113,7 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
     messages = list(historique or []) + [{"role": "user", "content": question}]
     relu = False
     mois_signales = False
+    pieges_signales = False
     relance_sans_sql = False
 
     for _ in range(config.MAX_ESSAIS_SQL + 3):  # quelques tours de plus pour la réponse finale
@@ -137,6 +138,17 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
                     return _expliciter(rep)
                 messages.append({"role": "user", "content": f"ERREUR_SQL : {e}\nCorrige la requête."})
                 continue
+            pieges = catalog.controles_requete(sql, question)
+            if pieges and not pieges_signales and rep.essais < config.MAX_ESSAIS_SQL:
+                # piège connu de la base (double comptage, mauvais identifiant client...) : réécriture
+                pieges_signales = True
+                messages.append({"role": "user", "content":
+                                 "VERIFICATION : la requête tombe dans un piège connu de la base :\n"
+                                 + "".join(f"- {p}\n" for p in pieges) + "Réécris la requête."})
+                continue
+            if pieges:
+                # le LLM a gardé la requête : on garde le résultat mais on prévient l'utilisateur
+                rep.avertissements += [f"Attention, chiffre à prendre avec prudence : {p}" for p in pieges]
             sql, df = elargir_top1(sql, df)
             tronque = df.attrs.get("tronque")
             df = faits_kpi.trier(df)            # ordre fiable pour le tableau, le graphique et le LLM
@@ -152,11 +164,22 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
                                    "(règle « les N derniers mois »)."})
                 continue
             if partiels:
-                # toujours présent : on l'écarte pour ne pas fausser l'évolution, et on le dit
-                df = faits_kpi.retirer_mois(df, [p.mois for p in partiels])
+                # toujours présent : on l'écarte pour ne pas fausser l'évolution, et on le dit.
+                # On recommence tant qu'un bord reste incomplet (ex. série datée à la livraison :
+                # septembre puis octobre 2018 ne comptent que quelques livraisons).
+                ecartes = []
+                while partiels and len(ecartes) < 6:
+                    ecartes += partiels
+                    df = faits_kpi.retirer_mois(df, [p.mois for p in partiels])
+                    # un bord repéré par sa valeur basse peut cacher un 2e mois quasi vide ; une
+                    # montée en charge progressive (début 2017 sur Olist) n'est pas un mois incomplet
+                    cotes = {p.position for p in partiels if p.ratio is not None}
+                    partiels = [p for p in faits_kpi.mois_partiels(df, sql, *_bornes_donnees())
+                                if p.position in cotes and p.ratio is not None
+                                and p.ratio < faits_kpi.SEUIL_RESIDUEL]
                 rep.avertissements.append(
-                    "Mois incomplet écarté de la série : "
-                    + " ; ".join(f"{p.mois} ({p.raison})" for p in partiels) + ".")
+                    ("Mois incomplets écartés de la série : " if len(ecartes) > 1 else "Mois incomplet écarté de la série : ")
+                    + " ; ".join(f"{p.mois} ({p.raison})" for p in sorted(ecartes, key=lambda p: p.mois)) + ".")
             faits = faits_kpi.calculer(df)
             rep.sql, rep.resultat = sql, df
             note = " (résultat tronqué)" if tronque else ""
@@ -199,11 +222,15 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
 
 
 def _expliciter(rep: ReponseKPI) -> ReponseKPI:
-    """Ajoute la définition des KPI calculés et, si la question est ambiguë, la lecture retenue.
+    """Ajoute la définition des KPI calculés, la date de référence, la lecture retenue si la question
+    est ambiguë et un avertissement si une année incomplète est lue comme une année entière.
 
     Fait par le code à partir du dictionnaire, pas par le LLM : l'information est toujours affichée."""
     rep.definitions = catalog.definitions_utilisees(rep.sql)
     rep.ambiguites = catalog.ambiguites(rep.question) if rep.sql else []
+    for a in catalog.periodes_incompletes(rep.question, rep.sql, rep.resultat):
+        if a not in rep.avertissements:
+            rep.avertissements.append(a)
     return rep
 
 
