@@ -188,7 +188,8 @@ def periodes_incompletes(question: str, sql: str, resultat=None) -> list[str]:
 
     Déclenché si l'année apparaît dans la question, dans le SQL ou dans une colonne « année » du résultat,
     sauf si le résultat est une série mensuelle (chaque mois se lit seul) ou si la requête borne
-    elle-même la période à l'intérieur de l'année (ex. '2018-06-30')."""
+    elle-même la période à l'intérieur de l'année (ex. '2018-06-30'). Si la requête compare les mêmes
+    mois de chaque année (filtre sur le mois), on affiche `perimetre_egal` : quels mois sont comparés."""
     annees = load().get("annees_incompletes") or {}
     if not annees or not sql:
         return []
@@ -204,11 +205,18 @@ def periodes_incompletes(question: str, sql: str, resultat=None) -> list[str]:
     for annee, message in annees.items():
         annee = str(annee)
         cite = annee in (question or "") or annee in sql or annee in valeurs_resultat
-        borne = (re.search(rf"'{annee}-(0[2-9]|1[01])", sql)                       # ex. '2018-06-30'
-                 or re.search(r"substr\([^)]*,\s*6\s*,\s*2\s*\)|strftime\(\s*'%m'", sql, re.I))  # filtre sur le mois
-
-        if cite and not borne:
-            out.append(" ".join(message.split()))
+        if not cite:
+            continue
+        if re.search(r"substr\([^)]*,\s*6\s*,\s*2\s*\)|strftime\(\s*'%m'", sql, re.I):
+            # comparaison à périmètre égal (mêmes mois chaque année) : on dit quels mois, car un
+            # « CA 2017 » limité à janvier-août n'est pas le CA de l'année 2017
+            if isinstance(message, dict) and message.get("perimetre_egal"):
+                out.append(" ".join(message["perimetre_egal"].split()))
+            continue
+        if re.search(rf"'{annee}-(0[2-9]|1[01])", sql):                       # période bornée, ex. '2018-06-30'
+            continue
+        texte = message.get("message") if isinstance(message, dict) else message
+        out.append(" ".join(texte.split()))
     return out
 
 

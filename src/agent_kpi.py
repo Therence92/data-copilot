@@ -150,6 +150,7 @@ def demander(question: str, llm: BaseLLM, historique: list[dict] | None = None) 
                 # le LLM a gardé la requête : on garde le résultat mais on prévient l'utilisateur
                 rep.avertissements += [f"Attention, chiffre à prendre avec prudence : {p}" for p in pieges]
             sql, df = elargir_top1(sql, df)
+            df = annees_en_libelles(df)
             tronque = df.attrs.get("tronque")
             df = faits_kpi.trier(df)            # ordre fiable pour le tableau, le graphique et le LLM
             df.attrs["tronque"] = tronque
@@ -278,10 +279,35 @@ def verifier(rep: ReponseKPI, question: str = "") -> bool:
     return rep.verifiee
 
 
+COLONNES_PERIODE = ("annee", "an", "year", "mois", "month", "trimestre", "semestre")
+
+
+def annees_en_libelles(df: pd.DataFrame) -> pd.DataFrame:
+    """Une colonne « annee » en nombres (2017, 2018) est un libellé, pas une mesure.
+
+    Sinon le graphique prend l'année pour l'axe Y (ou n'a plus d'axe X) et les faits la
+    traitent comme un chiffre à additionner."""
+    for c in df.columns:
+        if faits_kpi._sans_accents(c) in COLONNES_PERIODE and pd.api.types.is_numeric_dtype(df[c]):
+            v = df[c].dropna()
+            if len(v) and (v % 1 == 0).all() and v.between(1, 2100).all():
+                df[c] = df[c].astype("Int64").astype(str)
+    return df
+
+
 def valider_graphique(g: dict, df: pd.DataFrame) -> dict:
-    """Le LLM propose un graphique ; on vérifie qu'il est cohérent avec les colonnes réelles."""
-    if df.empty or g.get("type") in (None, "aucun"):
+    """Le LLM propose un graphique ; on vérifie qu'il est cohérent avec les colonnes réelles.
+
+    S'il n'en propose pas alors que le résultat se compare (au moins 2 lignes, un libellé et une mesure),
+    on en trace un par défaut : une comparaison sans graphique perd l'essentiel de sa lisibilité."""
+    if df.empty:
         return {"type": "aucun"}
+    if g.get("type") in (None, "aucun"):
+        dim, mesure = faits_kpi.dimension(df), faits_kpi.mesure_principale(df)
+        if len(df) < 2 or dim is None or mesure is None:
+            return {"type": "aucun"}
+        t = "ligne" if faits_kpi.est_temporelle(df, dim) and len(df) > 3 else "barres"
+        return {"type": t, "x": dim, "y": mesure, "couleur": None}
     cols = list(df.columns)
     num = [c for c in cols if pd.api.types.is_numeric_dtype(df[c])]
     x = g.get("x") if g.get("x") in cols else next((c for c in cols if c not in num), cols[0])

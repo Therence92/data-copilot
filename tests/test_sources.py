@@ -1,5 +1,6 @@
 """Sources de données multiples : base fictive (par défaut) et données réelles Olist. Lancer : pytest -q"""
 import io
+import json
 import lzma
 import sqlite3
 
@@ -298,11 +299,15 @@ def test_serie_datee_a_la_livraison_sans_mois_quasi_vides(olist):
     ("CA par mois en 2018", "SELECT substr(d, 1, 7) AS mois, SUM(price) AS ca FROM t WHERE d LIKE '2018-%' GROUP BY 1",
      {"mois": ["2018-01", "2018-02"], "ca": [1.0, 2.0]}, False),
     ("CA janvier-août 2017 et 2018", "SELECT substr(d, 1, 4) AS annee, SUM(price) AS ca FROM t "
-     "WHERE substr(d, 6, 2) <= '08' GROUP BY 1", {"annee": ["2017", "2018"], "ca": [1.0, 2.0]}, False),
+     "WHERE substr(d, 6, 2) <= '08' GROUP BY 1", {"annee": ["2017", "2018"], "ca": [1.0, 2.0]}, "périmètre égal"),
     ("CA par région", "SELECT region, SUM(price) AS ca FROM t GROUP BY 1", {"region": ["A"], "ca": [1.0]}, False),
 ])
 def test_annee_2018_incomplete_signalee(olist, question, sql, resultat, avertit):
-    assert bool(catalog.periodes_incompletes(question, sql, pd.DataFrame(resultat))) is avertit
+    msgs = catalog.periodes_incompletes(question, sql, pd.DataFrame(resultat))
+    if isinstance(avertit, str):                      # mêmes mois chaque année : on dit lesquels
+        assert len(msgs) == 1 and avertit in msgs[0] and "janvier à août" in msgs[0]
+    else:
+        assert bool(msgs) is avertit and all("2018 ne couvre" in m for m in msgs)
 
 
 def test_2016_ecartee_expliquee(olist):
@@ -342,3 +347,34 @@ def test_agent_previent_si_le_doublon_reste(olist):
     llm = LLMScripte([_sql(SQL_DOUBLON), _sql(SQL_DOUBLON), _final("Le CA par moyen de paiement est calculé.")])
     r = agent_kpi.demander("CA par moyen de paiement", llm)
     assert r.sql == SQL_DOUBLON and any("prudence" in a for a in r.avertissements)
+
+
+# --- « Compare le CA 2017 et 2018 » : périmètre affiché et graphique ------------------
+SQL_JANV_AOUT = ("SELECT CAST(strftime('%Y', o.order_purchase_timestamp) AS INTEGER) AS annee, ROUND(SUM(i.price), 2) AS ca "
+                 "FROM order_items i JOIN orders o ON o.order_id = i.order_id "
+                 "WHERE o.order_status NOT IN ('canceled', 'unavailable') AND substr(o.order_purchase_timestamp, 6, 2) <= '08' "
+                 "GROUP BY 1 ORDER BY 1")
+
+
+def test_comparaison_2017_2018_dit_le_perimetre_et_trace_un_graphique(olist):
+    """Cas réel : le LLM compare janvier-août (3 080 850,81 R$ pour 2017, pas 6 108 492,27 R$), choisit « aucun »
+    graphique et renvoie l'année en nombre. On doit voir le périmètre comparé et un graphique."""
+    from tests.test_mois_complets import LLMScripte, _sql
+    fin = json.dumps({"action": "final", "reponse": "Le CA progresse.", "graphique": {"type": "aucun"}})
+    r = agent_kpi.demander("Compare le CA 2017 et 2018", LLMScripte([_sql(SQL_JANV_AOUT), fin]))
+    assert r.resultat.annee.tolist() == ["2017", "2018"]               # libellé, pas une mesure
+    assert r.resultat.ca.iloc[0] == 3080850.81
+    assert r.graphique == {"type": "barres", "x": "annee", "y": "ca", "couleur": None}
+    assert any("janvier à août" in a for a in r.avertissements)
+
+
+def test_regle_de_comparaison_annuelle_dans_le_prompt(olist):
+    regles = catalog.render_kpi()
+    assert "ca_janv_aout" in regles and "ca_annee_entiere" in regles
+
+
+def test_graphique_par_defaut_seulement_si_comparable():
+    une_ligne = pd.DataFrame({"region": ["A"], "ca": [1.0]})
+    assert agent_kpi.valider_graphique({"type": "aucun"}, une_ligne) == {"type": "aucun"}
+    serie = pd.DataFrame({"mois": ["2018-01", "2018-02", "2018-03", "2018-04"], "ca": [1.0, 2.0, 3.0, 4.0]})
+    assert agent_kpi.valider_graphique({}, serie)["type"] == "ligne"
