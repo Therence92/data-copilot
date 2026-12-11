@@ -1,6 +1,7 @@
 """Dictionnaire de données : chargement, rendu pour le LLM, sélection des tables."""
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 
 import yaml
@@ -103,6 +104,30 @@ def render_kpi() -> str:
             lines.append(f"  Q : {ex['question']}")
             lines.append(f"  SQL : {' '.join(ex['sql'].split())}")
     return "\n".join(lines)
+
+
+def definitions_utilisees(sql: str) -> list[str]:
+    """Définitions des KPI qu'une requête utilise, repérés par les colonnes `reperes` du dictionnaire.
+
+    Affichées sous la réponse : on sait toujours quel « CA » (ou autre KPI) a été calculé."""
+    if not sql:
+        return []
+    out = []
+    for v in (load().get("kpi") or {}).values():
+        reperes = v.get("reperes") or []
+        if v.get("definition") and any(re.search(rf"\b{re.escape(r)}\b", sql, re.I) for r in reperes):
+            if v["definition"] not in out:
+                out.append(v["definition"])
+    return out
+
+
+def ambiguites(question: str) -> list[str]:
+    """Messages des ambiguïtés déclarées dans le dictionnaire (`ambiguites`) que la question déclenche."""
+    out = []
+    for a in load().get("ambiguites") or []:
+        if re.search(a["mots"], question, re.I) and not (a.get("sauf") and re.search(a["sauf"], question, re.I)):
+            out.append(" ".join(a["message"].split()))
+    return out
 
 
 def periode_donnees() -> tuple[str, str] | None:

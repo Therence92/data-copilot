@@ -126,6 +126,8 @@ kpi:
     libelle: "Chiffre d'affaires HT"
     sql: "SUM(ventes.ca)"
     format: euro
+    definition: "CA = chiffre d'affaires HT facturé (somme de ventes.ca), hors lignes à quantité négative."
+    reperes: ["ca"]
   marge:
     libelle: "Marge brute"
     sql: "SUM(ventes.ca - ventes.cout)"

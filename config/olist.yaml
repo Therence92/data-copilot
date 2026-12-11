@@ -138,10 +138,21 @@ kpi:
     libelle: "Chiffre d'affaires produits (R$, hors frais de port)"
     sql: "SUM(order_items.price)"
     format: devise
+    # Affiché sous la réponse quand la requête utilise ce KPI (repéré par les colonnes de « reperes »).
+    definition: "CA facturé produits = somme des prix des articles, hors frais de port, hors commandes annulées ou indisponibles, daté à l'achat."
+    reperes: ["price"]
   frais_port:
     libelle: "Frais de port facturés (R$)"
     sql: "SUM(order_items.freight_value)"
     format: devise
+    definition: "Frais de port = somme des frais de port facturés au client, article par article."
+    reperes: ["freight_value"]
+  montant_paye:
+    libelle: "Montant payé par les clients (R$, frais de port inclus), approche de l'encaissé"
+    sql: "SUM(order_payments.payment_value)"
+    format: devise
+    definition: "Montant payé = somme des paiements des clients (frais de port inclus). Olist ne donne pas de date d'encaissement : c'est le montant réglé à la commande, une approche de l'encaissé."
+    reperes: ["payment_value"]
   nb_commandes:
     libelle: "Nombre de commandes"
     sql: "COUNT(DISTINCT orders.order_id)"
@@ -168,7 +179,8 @@ kpi:
     format: pourcent
 
 regles_metier:
-  - "Montants en réais brésiliens (R$). Le CA par défaut est SUM(order_items.price), hors frais de port."
+  - "Montants en réais brésiliens (R$). Le CA par défaut est SUM(order_items.price), hors frais de port (CA facturé produits)."
+  - "« CA avec frais de port » / « CA total facturé » = SUM(order_items.price + order_items.freight_value). « Encaissé », « payé », « paiements » = SUM(order_payments.payment_value) (montant_paye). Quand la question dit seulement « CA », garde la définition par défaut et nomme-la dans la réponse (« CA facturé produits »)."
   - "Exclure des KPI de vente les commandes annulées ou indisponibles : orders.order_status NOT IN ('canceled', 'unavailable')."
   - "La date de référence d'une commande est orders.order_purchase_timestamp ; le mois s'obtient avec substr(order_purchase_timestamp, 1, 7)."
   - "Données de janvier 2017 à août 2018. « Le mois dernier » / « ce mois-ci » = le dernier mois disponible : substr(orders.order_purchase_timestamp, 1, 7) = (SELECT MAX(substr(order_purchase_timestamp, 1, 7)) FROM orders)."
@@ -177,6 +189,16 @@ regles_metier:
   - "Pour compter des clients, utiliser customers.customer_unique_id (customer_id change à chaque commande)."
   - "Moyens de paiement (order_payments.payment_type), à traduire dans les réponses : credit_card = carte de crédit, boleto = boleto (paiement en espèces sur facture), voucher = bon d'achat, debit_card = carte de débit."
   - "Régions : customers.customer_region (macro-région IBGE) ou customers.customer_state (État). Catégories : products.product_category_name_fr (libellé français)."
+
+# Mots qui rendent une question ambiguë : si la question contient « mots » sans aucun des mots de « sauf »,
+# l'application affiche « message » sous la réponse (lecture retenue et autres lectures possibles).
+ambiguites:
+  - mots: "\\bca\\b|chiffres? d'affaires"
+    sauf: "factur|encaiss|\\bpay|paiement|\\bport\\b|produits"
+    message: >-
+      « CA » sans précision : lecture retenue = CA facturé produits (prix des articles, hors frais de port,
+      hors commandes annulées). Autres lectures possibles : CA avec frais de port, ou montant payé par les
+      clients (approche de l'encaissé). Précisez-le dans la question pour changer de lecture.
 
 # Période couverte par les données (rappelée au LLM).
 periode_sql: "SELECT MIN(substr(order_purchase_timestamp, 1, 10)), MAX(substr(order_purchase_timestamp, 1, 10)) FROM orders"
