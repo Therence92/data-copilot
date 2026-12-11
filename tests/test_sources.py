@@ -1,6 +1,6 @@
-import json
 """Sources de données multiples : base fictive (par défaut) et données réelles Olist. Lancer : pytest -q"""
 import io
+import json
 import lzma
 import sqlite3
 
